@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -58,9 +58,6 @@
   <style>
     html, body { margin: 0; padding: 0; }
     body { background: linear-gradient(to bottom right, #eff6ff, #ffffff); min-height: 100dvh; font-family: sans-serif; -webkit-tap-highlight-color: transparent; }
-    @media (max-width: 767px) {
-      html, body, #root { height: 100dvh; min-height: 0 !important; overflow: hidden; overscroll-behavior: none; }
-    }
     .perspective-1000 { perspective: 1000px; }
     .transform-style-3d { transform-style: preserve-3d; }
     .backface-hidden { backface-visibility: hidden; }
@@ -104,6 +101,7 @@
   <script type="text/babel">
     const { useState, useEffect, useRef, useMemo } = React;
     const BOX_DAYS = [0, 1, 2, 4, 7, 14];
+    const STUDY_MODES = { due: '今日到期', new: '學新單字', free: '自由練習' };
     const generateId = () => Date.now().toString(36) + Math.random().toString(36).substring(2);
 
     const formatDate = (dateObj) => {
@@ -125,6 +123,17 @@
       d.setDate(d.getDate() + daysOffset);
       return d.toISOString();
     };
+
+    const hasStudiedCard = card => Boolean(card.firstStudied || card.lastReviewed || card.box > 1);
+    const getReviewTime = card => {
+      const time = Date.parse(card.nextReviewAt);
+      return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
+    };
+    const getStudyQueues = (cards, now) => ({
+      due: cards.filter(card => hasStudiedCard(card) && getReviewTime(card) <= now),
+      new: cards.filter(card => !hasStudiedCard(card)),
+      free: cards
+    });
 
     const copyTextWithFallback = async (text) => {
       try {
@@ -293,7 +302,7 @@ const defaultLegalQuotes = [
       if (note && !back.includes(note)) back += (back?'\n':'')+'**考點／解析：**'+note;
       const singleOccurrence = raw.year || raw.examYear || raw.年度 ? [{year:raw.year??raw.examYear??raw.年度,question:raw.question??raw.questionNo??raw.題號,position:raw.position??raw.location??raw.位置,source:raw.source??raw.來源}] : [];
       return {
-        id: raw.id || generateId(), front, phonetic: String(raw.phonetic ?? raw.ipa ?? raw.音標 ?? '').trim(), pos: String(raw.pos ?? raw.詞性 ?? '').trim(), forms: String(raw.forms ?? raw.詞形變化 ?? '').trim(), back, category,
+        id: raw.id === 0 ? 0 : raw.id || generateId(), front, phonetic: String(raw.phonetic ?? raw.ipa ?? raw.音標 ?? '').trim(), pos: String(raw.pos ?? raw.詞性 ?? '').trim(), forms: String(raw.forms ?? raw.詞形變化 ?? '').trim(), back, category,
         box: Math.min(5,Math.max(1,Number(raw.box)||1)),
         nextReviewAt: raw.nextReviewAt || new Date().toISOString(),
         firstStudied: raw.firstStudied || raw.lastReviewed || null,
@@ -323,6 +332,30 @@ const defaultLegalQuotes = [
         }
       });
       return {cards:merged,added,updated};
+    };
+    const parseBackup = text => {
+      const backup = JSON.parse(text);
+      if (!Array.isArray(backup?.cards)) throw new Error('無效的字卡清單');
+
+      const ids = new Set();
+      const cards = backup.cards.map(raw => {
+        const front = raw?.front ?? raw?.word ?? raw?.英文;
+        if (typeof front !== 'string' || !front.trim()) throw new Error('備份中有缺少單字的字卡');
+        const card = makeCard(raw);
+        if (typeof card.id !== 'string' && !Number.isFinite(card.id)) throw new Error('無效的字卡 ID');
+        const key = String(card.id);
+        if (ids.has(key)) throw new Error('備份中有重複的字卡 ID');
+        ids.add(key);
+        return card;
+      });
+
+      for (const items of [backup.studyActivity, backup.quotes]) {
+        if (items == null) continue;
+        if (!Array.isArray(items) || items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+          throw new Error('備份中有無效的學習紀錄或語錄');
+        }
+      }
+      return { ...backup, cards };
     };
     const splitImportLine = line => {
       if (line.includes('\t')) return line.split('\t').map(x=>x.trim());
@@ -423,9 +456,9 @@ const defaultLegalQuotes = [
       dashboard: [
         { target: 'dash-title', title: '安裝成手機 App', desc: '點擊「LexiCard 2.0」標題可查看加入手機主畫面的步驟，平時就像原生 App 一樣開啟。' },
         { target: 'dash-checkin', title: '8 日打卡軌跡與月曆', desc: '顯示最近 8 日打卡狀態，點擊這張卡片可開啟完整月曆回顧；每日以凌晨 5:00 換日。' },
-        { target: 'dash-stats', title: '今日目標與待學習', desc: '左側點擊可快速修改今日目標，右側點擊可預覽今日待學與已學清單。' },
-        { target: 'dash-filters', title: '學習條件（可折疊）', desc: '點擊展開 2×2 選單，自由組合領域、Box、歷屆年度與亮金星級；篩選後作答皆同步更新 Box。' },
-        { target: 'dash-start', title: '開始學習', desc: '按下即進入目前條件下的待學與到期複習；若都複習完也能直接點此提前複習。' },
+        { target: 'dash-stats', title: '每日目標與今日到期', desc: '左側可修改每日目標，右側可查看到期、新單字和累計已學清單。' },
+        { target: 'dash-filters', title: '學習條件（可折疊）', desc: '展開後可依領域、Box、歷屆年度或星級篩選三種學習清單。' },
+        { target: 'dash-start', title: '選擇學習方式', desc: '「今日到期」複習已到期的卡片，「學新單字」只出未學過的卡片，「自由練習」讓你隨時練習，保留原有 Box 和到期日。' },
         { target: 'dash-box', title: 'Box 學習分佈', desc: '統計 B1（生疏）到 B5（精通）各階段字數，點擊任一長條可直接跳去字庫檢視該批單字。' },
         { target: 'dash-quote', title: '法學語錄', desc: '左右滑動切換語錄，點擊可自由新增或編輯你喜歡的法學格言。' }
       ],
@@ -433,7 +466,7 @@ const defaultLegalQuotes = [
         { target: 'rev-progress', title: '返回與今日進度', desc: '左上返回首頁，進度條即時追蹤今日已完成張數與本次剩餘題數。' },
         { target: 'rev-undo', title: '撤銷上一題', desc: '手滑按錯「會／不會」時，點這顆即可立刻退回上一張並還原 Box 狀態。' },
         { target: 'rev-card', title: '單字卡與背面功能', desc: '輕觸翻面、左右滑答題；背面可聽正常／慢速發音、看字源字根與 5 大詞族、點「編輯」複製解析，或點紅禁圖示封存。' },
-        { target: 'rev-actions', title: '不會／翻面／會', desc: '「不會」退回 Box 1 加強複習、「翻開解析」切換正反面、「會」升級 Box 並拉長下次複習間隔。' },
+        { target: 'rev-actions', title: '不會／翻面／會', desc: '「翻開解析」可切換正反面。到期複習和新學會依作答調整 Box；自由練習會保留原有排程。' },
         { target: 'nav-bar', title: '底部導覽列', desc: '隨時切換「首頁、學習、字庫、設定」，若想重看各頁導覽可到「設定」頁底開啟。' }
       ],
       library: [
@@ -714,6 +747,8 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
     // --- 主程式 ---
     function LexiCardApp({ currentUser, userTitle, onLogout }) {
       const [view, setView] = useState('dashboard');
+      const [studySession, setStudySession] = useState(null);
+      const [studyClock, setStudyClock] = useState(Date.now);
       const [showToast, setShowToast] = useState(false);
       const [showCheckInToast, setShowCheckInToast] = useState(false);
       const [showAIPromptModal, setShowAIPromptModal] = useState(false);
@@ -750,6 +785,28 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         } catch (e) { return defaultVal; }
       };
 
+      const saveRestoredData = values => {
+        const changes = Object.entries(values).map(([base, value]) => {
+          const key = getKey(base);
+          return { key, previous: localStorage.getItem(key), next: JSON.stringify(value) };
+        }).filter(change => change.previous !== change.next);
+        // Write the values that release storage first so a replacement deck can reuse that space.
+        changes.sort((a, b) => (a.next.length - (a.previous?.length ?? 0)) - (b.next.length - (b.previous?.length ?? 0)));
+        const applied = [];
+        try {
+          for (const change of changes) {
+            localStorage.setItem(change.key, change.next);
+            applied.push(change);
+          }
+        } catch (error) {
+          for (const change of applied.reverse()) {
+            if (change.previous === null) localStorage.removeItem(change.key);
+            else localStorage.setItem(change.key, change.previous);
+          }
+          throw error;
+        }
+      };
+
       const [quotes, setQuotes] = useState(() => loadWithFallback('lexi_quotes', defaultLegalQuotes));
       const [quoteIdx, setQuoteIdx] = useState(0);
       const [quoteSlideDir, setQuoteSlideDir] = useState('right');
@@ -758,6 +815,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       
       const [cards, setCards] = useState(() => {
         const loaded = loadWithFallback('lexi_cards', null);
+        if (Array.isArray(loaded) && loaded.length === 0) return loaded;
         const existing = Array.isArray(loaded) ? loaded.map(makeCard).filter(c=>c.front) : [];
         const packSynced = loadWithFallback('lexi_builtin_pack', '');
         if (!existing.length) {
@@ -812,7 +870,11 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       };
       const replayTourFor = (targetView) => {
         if (view !== targetView) {
-          setView(targetView);
+          if (targetView === 'review') {
+            if (!handleStartLearning()) return;
+          } else {
+            handleNavigate(targetView);
+          }
           setTimeout(() => startTour(targetView), 260);
         } else {
           startTour(targetView);
@@ -834,12 +896,12 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         setTourState(null);
       };
       useEffect(() => {
-        if (!TOUR_STEPS[view] || tourSeen[view]) return;
+        if (!TOUR_STEPS[view] || tourSeen[view] || (view === 'review' && !studySession?.cards.length)) return;
         const timer = setTimeout(() => {
           setTourState({ view, step: 0 });
         }, 380);
         return () => clearTimeout(timer);
-      }, [view, tourSeen]);
+      }, [view, tourSeen, studySession]);
 
       const [reviewFilterCat, setReviewFilterCat] = useState('綜合');
       const [reviewFilterBox, setReviewFilterBox] = useState('全部');
@@ -864,9 +926,21 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       useEffect(() => { try { localStorage.setItem(getKey('lexi_quotes'), JSON.stringify(quotes)); } catch (e) {} }, [quotes, currentUser]);
 
       useEffect(() => {
+        const refresh = () => setStudyClock(Date.now());
+        const timer = setInterval(refresh, 60000);
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+          clearInterval(timer);
+          window.removeEventListener('focus', refresh);
+          document.removeEventListener('visibilitychange', refresh);
+        };
+      }, []);
+
+      useEffect(() => {
         const today = getLogicalToday();
         if (progress.date !== today) setProgress({ date: today, completed: 0 });
-      }, [progress.date]);
+      }, [progress.date, studyClock]);
 
       useEffect(() => {
         if (view === 'dashboard' && quotes.length > 0) {
@@ -921,8 +995,6 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         }
         setView(targetView);
       };
-
-      const handleStartLearning = () => { setLastAction(null);handleNavigate('review'); };
 
       const handleBulkImport = (text) => {
         if (!String(text).trim()) return showNotice('請先貼上單字資料！', 'error');
@@ -1007,39 +1079,32 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         setReviewFilterYear('全部');
         setReviewMinStars('全部');
       };
-      const stageInfo = useMemo(() => {
-        // 累計式階段推進：全部 Box 1 進 Box 2 後自動切換為「待熟悉」，依序「待掌握」、「待精通」
-        const b1 = filteredAllCards.filter(c => c.box === 1);
-        if (b1.length > 0) return { box: 1, label: '待學習', action: '開始學習', cards: b1 };
-        const b2 = filteredAllCards.filter(c => c.box === 2);
-        if (b2.length > 0) return { box: 2, label: '待熟悉', action: '開始熟悉', cards: b2 };
-        const b3 = filteredAllCards.filter(c => c.box === 3);
-        if (b3.length > 0) return { box: 3, label: '待掌握', action: '開始掌握', cards: b3 };
-        const b4 = filteredAllCards.filter(c => c.box === 4);
-        if (b4.length > 0) return { box: 4, label: '待精通', action: '開始精通', cards: b4 };
-        return { box: 5, label: '已全數精通', action: '全字庫複習', cards: [] };
-      }, [filteredAllCards]);
+      const studyQueues = useMemo(() => getStudyQueues(filteredAllCards, studyClock), [filteredAllCards, studyClock]);
+      const dueCards = studyQueues.due;
+      const newCards = studyQueues.new;
+      const handleStartLearning = requestedMode => {
+        const now = Date.now();
+        const queues = getStudyQueues(filteredAllCards, now);
+        const mode = requestedMode ?? (queues.due.length || !queues.new.length ? 'due' : 'new');
+        setStudyClock(now);
+        setLastAction(null);
+        setStudySession(previous => ({ id: (previous?.id ?? 0) + 1, mode, cards: queues[mode] }));
+        handleNavigate('review');
+        return queues[mode].length > 0;
+      };
 
-      const dueCards = stageInfo.cards;
-
-      const todayLearningStats = useMemo(() => {
+      const todayReviewedCount = useMemo(() => {
         const today = getLogicalToday();
-        const events = studyActivity.filter(entry => entry.date === today);
-        const formal = events.filter(entry => entry.mode === 'review');
-        return {
-          attempts: events.length,
-          unique: new Set(formal.map(entry => entry.cardId)).size,
-          newWords: new Set(formal.filter(entry => entry.kind === 'new').map(entry => entry.cardId)).size,
-          practice: events.filter(entry => entry.mode === 'free').length
-        };
-      }, [studyActivity, progress.date]);
+        const formal = studyActivity.filter(entry => entry.date === today && entry.mode === 'review');
+        return new Set(formal.map(entry => entry.cardId)).size;
+      }, [studyActivity, studyClock]);
 
       const cumulativeStats = useMemo(() => {
         const formal = studyActivity.filter(entry => entry.mode === 'review');
         const studiedSet = new Set(formal.map(entry => entry.cardId));
-        cards.forEach(c => { if (!c.isHidden && (c.firstStudied || c.box > 1)) studiedSet.add(c.id); });
+        cards.forEach(c => { if (!c.isHidden && hasStudiedCard(c)) studiedSet.add(c.id); });
         const newSet = new Set(formal.filter(entry => entry.kind === 'new').map(entry => entry.cardId));
-        cards.forEach(c => { if (!c.isHidden && (c.firstStudied || c.box > 1)) newSet.add(c.id); });
+        cards.forEach(c => { if (!c.isHidden && hasStudiedCard(c)) newSet.add(c.id); });
         return {
           attempts: Math.max(studyActivity.length, studiedSet.size),
           unique: studiedSet.size,
@@ -1048,7 +1113,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       }, [studyActivity, cards]);
 
       const cumulativeLearnedCards = useMemo(() => {
-        return cards.filter(c => !c.isHidden && (c.firstStudied || c.box > 1));
+        return cards.filter(c => !c.isHidden && hasStudiedCard(c));
       }, [cards]);
 
       const learnedTodayCards = useMemo(() => {
@@ -1064,7 +1129,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         const beforeCard=cards.find(c=>c.id===id);
         if (!beforeCard) return;
         setLastAction({id,card:beforeCard,progress,checkIn,studyActivity});
-        const newWord=!free && !beforeCard.firstStudied;
+        const newWord=!free && !hasStudiedCard(beforeCard);
         const today=getLogicalToday();
         if(!checkIn.history.includes(today)) pendingCheckInToast.current=true;
         setCards(prev=>prev.map(c=> {
@@ -1106,6 +1171,37 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         setLastAction(null);
         setShowToast(false);
         return true;
+      };
+
+      const restoreBackup = data => {
+        const activity = data.studyActivity ?? [];
+        const restoredProgress = typeof data.progress?.completed === 'number' ? data.progress : progress;
+        const restoredSettings = typeof data.settings?.dailyGoal === 'number'
+          ? { dailyGoal: Math.min(999, Math.max(1, data.settings.dailyGoal || 30)) } : settings;
+        const restoredCheckIn = Array.isArray(data.checkIn?.history) ? data.checkIn : checkIn;
+        const restoredQuotes = data.quotes ?? quotes;
+        try {
+          saveRestoredData({
+            lexi_cards: data.cards,
+            lexi_builtin_pack: BUILTIN_PACK_VERSION,
+            lexi_activity: activity,
+            lexi_prog: restoredProgress,
+            lexi_settings: restoredSettings,
+            lexi_checkin: restoredCheckIn,
+            lexi_quotes: restoredQuotes
+          });
+        } catch (error) {
+          showNotice('無法儲存備份。請確認瀏覽器有足夠空間，再重新還原。', 'error');
+          return;
+        }
+        setCards(data.cards);
+        setStudyActivity(activity);
+        setProgress(restoredProgress);
+        setSettings(restoredSettings);
+        setCheckIn(restoredCheckIn);
+        setQuotes(restoredQuotes);
+        setLastAction(null);
+        showNotice(`還原成功，共 ${data.cards.length} 張字卡！`, 'success');
       };
 
       const handleUpdateCard = (updatedCard) => {
@@ -1207,7 +1303,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       const currentQuote = quotes.length > 0 ? quotes[quoteIdx] : { quoteZh: "目前無語錄，請新增！", author: "系統" };
 
       return (
-        <div className="fixed inset-0 md:static w-full md:max-w-2xl lg:max-w-md mx-auto bg-white h-[100dvh] md:h-[85vh] md:rounded-[2.5rem] shadow-2xl md:relative overflow-hidden flex flex-col transition-all duration-300">
+        <div className="relative w-full md:max-w-2xl lg:max-w-md mx-auto bg-white h-[100dvh] min-h-[28rem] md:h-[85vh] md:min-h-0 md:rounded-[2.5rem] shadow-2xl overflow-hidden flex flex-col transition-all duration-300">
           
           {showToast && (
             <div className="fixed top-8 left-1/2 z-50 animate-toast w-[90%] max-w-sm pointer-events-none">
@@ -1297,8 +1393,15 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                 </div>
                 
                 <div className="flex gap-2 mb-3 shrink-0 bg-blue-50 p-1 rounded-xl border border-blue-100/70">
-                  <button onClick={() => setDueTab('due')} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors outline-none ${dueTab === 'due' ? 'bg-white shadow-sm text-blue-700' : 'text-blue-400'}`} style={{ WebkitTapHighlightColor: 'transparent' }}>{stageInfo.label} ({dueCards.length})</button>
-                  <button onClick={() => setDueTab('learned')} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors outline-none ${dueTab === 'learned' ? 'bg-white shadow-sm text-blue-700' : 'text-blue-400'}`} style={{ WebkitTapHighlightColor: 'transparent' }}>累計已學 ({cumulativeLearnedCards.length})</button>
+                   {[
+                     { key: 'due', label: STUDY_MODES.due, count: dueCards.length },
+                     { key: 'new', label: STUDY_MODES.new, count: newCards.length },
+                     { key: 'learned', label: '累計已學', count: cumulativeLearnedCards.length }
+                   ].map(tab => (
+                     <button key={tab.key} onClick={() => setDueTab(tab.key)} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${dueTab === tab.key ? 'bg-white shadow-sm text-blue-700' : 'text-blue-600'}`} aria-pressed={dueTab === tab.key}>
+                       {tab.label}<span className="block text-xs">{tab.count} 張</span>
+                     </button>
+                   ))}
                 </div>
 
                 <div className="mb-4 shrink-0 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-blue-50 px-2 py-3" aria-label="累計學習紀錄">
@@ -1310,14 +1413,11 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                 </div>
 
                 <div className="flex-1 overflow-y-auto custom-scroll pr-1 pb-2">
-                  {dueTab === 'due' && (
+                   {dueTab !== 'learned' && (
                     <div className="space-y-2">
-                      {dueCards.length === 0 ? 
-                       <div className="flex flex-col items-center justify-center py-6 text-slate-400">
-                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mb-2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                         <p className="font-bold">目前沒有{stageInfo.label}單字</p>
-                       </div> : 
-                       dueCards.map(c => <div key={c.id} className="p-3.5 border border-slate-100 rounded-xl bg-slate-50 font-bold text-slate-700">{c.front}</div>)
+                       {studyQueues[dueTab].length === 0 ?
+                         <p className="py-6 text-center font-bold text-slate-500">{dueTab === 'due' ? '目前沒有到期單字' : '目前沒有符合條件的新單字'}</p> :
+                         studyQueues[dueTab].map(c => <div key={c.id} className="p-3.5 border border-slate-100 rounded-xl bg-slate-50 font-bold text-slate-700">{c.front}</div>)
                       }
                     </div>
                   )}
@@ -1376,7 +1476,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
             </div>
           )}
 
-          <div className={`flex-1 overflow-y-auto custom-scroll ${view === 'review' ? 'px-4 pt-3 pb-2' : 'p-6 pb-6'}`}>
+          <div className={`flex-1 min-h-0 overflow-y-auto custom-scroll ${view === 'review' ? 'px-4 pt-3 pb-2' : 'p-6 pb-6'}`}>
             
             {/* ================= 首頁 ================= */}
             {view === 'dashboard' && (
@@ -1465,8 +1565,8 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                       </span>
                     </div>
-                    <p className="text-4xl font-black text-blue-500">{todayLearningStats.attempts} <span className="text-lg text-blue-300">/ {settings.dailyGoal}</span></p>
-                    <div className="absolute bottom-0 left-0 h-1.5 bg-blue-500 transition-all" style={{width: `${Math.min((todayLearningStats.attempts/settings.dailyGoal)*100, 100)}%`}}></div>
+                     <p className="text-4xl font-black text-blue-500">{todayReviewedCount} <span className="text-lg text-blue-300">/ {settings.dailyGoal}</span></p>
+                     <div className="absolute bottom-0 left-0 h-1.5 bg-blue-500 transition-all" style={{width: `${Math.min((todayReviewedCount/settings.dailyGoal)*100, 100)}%`}}></div>
                   </div>
                   
                   <div 
@@ -1475,7 +1575,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                     style={{ WebkitTapHighlightColor: 'transparent' }}
                   >
                     <div className="flex items-start justify-between gap-1.5 mb-2">
-                      <p className="text-sm text-slate-300 font-bold leading-snug whitespace-nowrap">{stageInfo.label}</p>
+                       <p className="text-sm text-slate-300 font-bold leading-snug whitespace-nowrap">今日到期</p>
                       <span className="shrink-0 text-slate-400 opacity-70 group-hover:opacity-100 transition-opacity mt-0.5">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
                       </span>
@@ -1558,7 +1658,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                       </div>
                       {hasActiveFilter && (
                         <p className="text-[11px] font-bold text-blue-600">
-                          符合 {filteredAllCards.length} 字・待學 {dueCards.length} 字
+                           符合 {filteredAllCards.length} 字・到期 {dueCards.length} 張・新單字 {newCards.length} 張
                         </p>
                       )}
                     </div>
@@ -1567,9 +1667,13 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                 {cards.length===0 ? (
                   <button onClick={()=>handleNavigate('settings')} className="w-full py-4 bg-blue-500 text-white font-bold text-lg rounded-2xl shadow-md hover:bg-blue-600 active:scale-95 transition-transform outline-none">字庫是空的｜前往設定匯入單字</button>
                 ) : (
-                  <button data-tour="dash-start" onClick={handleStartLearning} className="w-full py-4 bg-blue-500 text-white font-bold text-lg rounded-2xl shadow-md hover:bg-blue-600 active:scale-95 transition-transform outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
-                    {dueCards.length > 0 ? `${stageInfo.action} (${dueCards.length} 張)` : (filteredAllCards.length > 0 ? `全字庫複習 (${filteredAllCards.length} 張)` : '目前無符合條件單字')}
-                  </button>
+                   <div data-tour="dash-start" className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
+                     {Object.entries(STUDY_MODES).map(([mode, label]) => (
+                       <button key={mode} type="button" disabled={!studyQueues[mode].length} onClick={() => handleStartLearning(mode)} className={`min-w-0 px-2.5 py-3 rounded-2xl text-sm font-bold border transition-colors disabled:bg-slate-50 disabled:border-slate-200 disabled:text-slate-500 ${mode === (dueCards.length ? 'due' : 'new') ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700' : 'bg-white border-blue-100 text-blue-700 hover:bg-blue-50'}`}>
+                         {label}<span className="block mt-1 text-xs tabular-nums">{studyQueues[mode].length} 張</span>
+                       </button>
+                     ))}
+                   </div>
                 )}
 
                 <div data-tour="dash-box" className="bg-slate-50 p-5 rounded-3xl border border-slate-100">
@@ -1633,14 +1737,16 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
             )}
             
             {/* ================= 複習 ================= */}
-{view === 'review' && (
-  <Review 
-    key={view} initialDueCards={dueCards} allCards={filteredAllCards} totalCardsCount={cards.length}
-    categories={categories} onReview={handleReview} onSealCard={handleSealCard} onUndo={undoReview} onUpdateCard={handleUpdateCard}
-    onDone={() => handleNavigate('dashboard')} onGoSettings={() => handleNavigate('settings')}
-    progress={{...progress,completed:todayLearningStats.attempts}} totalGoal={settings.dailyGoal} stageLabel={stageInfo.label} 
-  />
-)}
+            {view === 'review' && studySession && (
+              <Review
+                key={studySession.id} mode={studySession.mode} initialCards={studySession.cards}
+                allCards={filteredAllCards} totalCardsCount={cards.length} categories={categories}
+                onReview={handleReview} onSealCard={handleSealCard} onUndo={undoReview} onUpdateCard={handleUpdateCard}
+                onDone={() => handleNavigate('dashboard')} onGoSettings={() => handleNavigate('settings')}
+                onStartFree={() => handleStartLearning('free')}
+                progress={{ ...progress, completed: todayReviewedCount }} totalGoal={settings.dailyGoal}
+              />
+            )}
 
             {/* ================= 字庫 ================= */}
             {view === 'library' && <Library cards={cards} setCards={setCards} categories={categories} initialFilter={libraryInitialFilter} showNotice={showNotice} askConfirm={askConfirm} onOpenHelp={() => startTour('library')} />}
@@ -1684,26 +1790,15 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                         const reader = new FileReader();
                         reader.onload = (ev) => {
                           try {
-                            const data = JSON.parse(ev.target.result);
-                            if (!Array.isArray(data.cards)) throw new Error('不含有效的 cards 陣列');
+                            const data = parseBackup(ev.target.result);
                             askConfirm(
                               `將以備份中的 ${data.cards.length} 張字卡覆蓋本機目前 ${cards.length} 張字卡和學習進度，確定嗎？`,
-                              () => {
-                                const normalized=mergeCardLists([],data.cards).cards;
-                                setCards(normalized);
-                                setStudyActivity(Array.isArray(data.studyActivity) ? data.studyActivity : []);
-                                if (data.progress && typeof data.progress.completed==='number') setProgress(data.progress);
-                                if (data.settings && typeof data.settings.dailyGoal==='number') {
-                                  setSettings({ dailyGoal: Math.min(999, Math.max(1, Number(data.settings.dailyGoal) || 30)) });
-                                }
-                                if (data.checkIn && Array.isArray(data.checkIn.history)) setCheckIn(data.checkIn);
-                                if (Array.isArray(data.quotes)) setQuotes(data.quotes);
-                                showNotice(`還原成功，共 ${normalized.length} 張字卡！`, 'success');
-                              },
+                              () => restoreBackup(data),
                               '確認還原'
                             );
                           } catch { showNotice('備份檔格式錯誤，請選擇正確的 JSON 備份檔。', 'error'); }
                         };
+                        reader.onerror = () => showNotice('無法讀取備份檔，請重新選擇檔案。', 'error');
                         reader.readAsText(file);
                         inputEl.value = '';
                       }} />
@@ -1795,7 +1890,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
           {/* 底部固定導覽列 */}
           <div data-tour="nav-bar" className="shrink-0 w-full bg-white border-t border-slate-100 flex justify-around pt-2 pb-3 md:pb-2.5 shadow-[0_-10px_30px_rgba(0,0,0,0.05)] z-40">
             <NavItem iconName="home" label="首頁" active={view==='dashboard'} onClick={() => handleNavigate('dashboard')} />
-            <NavItem iconName="study" label="學習" active={view==='review'} onClick={() => handleNavigate('review')} />
+            <NavItem iconName="study" label="學習" active={view==='review'} onClick={() => { if (view !== 'review') handleStartLearning(); }} />
             <NavItem iconName="library" label="字庫" active={view==='library'} onClick={() => { setLibraryInitialFilter(prev => ({ cat: '綜合', box: '全部', seq: prev.seq + 1 })); handleNavigate('library'); }} />
             <NavItem iconName="settings" label="設定" active={view==='settings'} onClick={() => handleNavigate('settings')} />
           </div>
@@ -2069,14 +2164,15 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
     }
 
     // ================= 手勢辨識與學習引擎 =================
-    function Review({ initialDueCards, allCards, totalCardsCount = 0, categories = [], onReview, onSealCard, onUndo, onUpdateCard, onDone, onGoSettings, progress, totalGoal, stageLabel = '待學習' }) {
+    function Review({ mode, initialCards, allCards, totalCardsCount, categories, onReview, onSealCard, onUndo, onUpdateCard, onDone, onGoSettings, onStartFree, progress, totalGoal }) {
+      const isFreePractice = mode === 'free';
       const generateWeightedQueue = (cards,free=false) => {
         const weight={1:50,2:30,3:15,4:5,5:1};
         // 在每次排序前先產生固定亂數分數，避免 comparator 不一致。
         return [...cards].map(c=>({
           card:c,
           key:-Math.log(Math.max(1e-9,Math.random()))/(weight[c.box]||1),
-          due:c.firstStudied ? (new Date(c.nextReviewAt||0).getTime()||0) : Number.MAX_SAFE_INTEGER
+          due:hasStudiedCard(c) ? getReviewTime(c) : Number.MAX_SAFE_INTEGER
         })).sort((a,b)=>free?a.key-b.key:(a.due-b.due || a.key-b.key)).map(x=>x.card);
       };
 // ▼▼▼ 替換這個升級版的發音函式 ▼▼▼
@@ -2111,10 +2207,9 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         }
       };
       // ▲▲▲ 升級版發音函式結束 ▲▲▲
-      const [queue, setQueue] = useState(() => generateWeightedQueue(initialDueCards.length > 0 ? initialDueCards : allCards, initialDueCards.length === 0));
+      const [queue, setQueue] = useState(() => generateWeightedQueue(initialCards, isFreePractice));
       const [idx, setIdx] = useState(0);
       const [flipped, setFlipped] = useState(false);
-      const [isReviewAll, setIsReviewAll] = useState(initialDueCards.length === 0 && allCards.length > 0);
 const [speakingType, setSpeakingType] = useState(null);
       const [editingCard, setEditingCard] = useState(null);
       const [occurrencesDraft,setOccurrencesDraft] = useState('');
@@ -2129,6 +2224,16 @@ const [speakingType, setSpeakingType] = useState(null);
       const [isSwiping, setIsSwiping] = useState(false);
       const [isSealing, setIsSealing] = useState(false);
       const [copiedHint, setCopiedHint] = useState(false);
+      const [isZoomed, setIsZoomed] = useState(() => (window.visualViewport?.scale ?? 1) > 1.01);
+      const cardTouchAction = isZoomed ? 'auto' : 'pan-y pinch-zoom';
+
+      useEffect(() => {
+        const viewport = window.visualViewport;
+        if (!viewport) return;
+        const updateZoom = () => setIsZoomed(viewport.scale > 1.01);
+        viewport.addEventListener('resize', updateZoom);
+        return () => viewport.removeEventListener('resize', updateZoom);
+      }, []);
 
       const scrollRef = useRef(null);
       const handleUndo = () => {
@@ -2161,14 +2266,14 @@ const [speakingType, setSpeakingType] = useState(null);
         return (
           <div className="text-center py-10 animate-fade-in flex flex-col items-center justify-center h-full">
             <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="#EAB308" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="mb-6 drop-shadow-md"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-            <h2 className="text-2xl font-bold text-slate-800 mb-2">恭喜！已全數完成！</h2>
-            <p className="text-slate-500 mb-10">目前的{stageLabel}清單已經清空囉。</p>
+            <h2 className="text-2xl font-bold text-slate-800 mb-2">{queue.length ? `${STUDY_MODES[mode]}已完成` : '目前沒有可開始的單字'}</h2>
+            {!queue.length && <p className="text-slate-500 mb-6">請回首頁查看學習條件和可用清單。</p>}
             <div className="flex flex-col gap-4 w-full px-4">
               {canUndo && <button onClick={handleUndo} className="w-full py-3 bg-slate-100 text-slate-600 border border-slate-200 font-bold rounded-2xl hover:bg-slate-200">↶ 撤銷上一題</button>}
               {allCards.length > 0 && (
-                <button onClick={() => { setQueue(generateWeightedQueue(allCards,true)); setIdx(0); setFlipped(false); setIsReviewAll(true);setCanUndo(false);lastQueueSnapshot.current=null; }} className="w-full py-4 bg-gradient-to-r from-blue-500 to-blue-600 text-white font-bold rounded-2xl shadow-lg hover:shadow-xl active:scale-95 transition-all text-lg outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
-  重新亂數抽考全部 ({allCards.length} 字)
-</button>
+                <button onClick={onStartFree} className="w-full py-4 bg-gradient-to-r from-blue-500 to-blue-600 text-white font-bold rounded-2xl shadow-lg hover:shadow-xl active:scale-95 transition-all text-lg outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+                  {isFreePractice ? '再練一次' : '開始自由練習'} ({allCards.length} 張)
+                </button>
               )}
               <button onClick={onDone} className="w-full py-4 bg-slate-100 text-slate-600 font-bold rounded-2xl hover:bg-slate-200 active:scale-95 transition-all text-lg outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>回首頁休息</button>
             </div>
@@ -2182,11 +2287,11 @@ const [speakingType, setSpeakingType] = useState(null);
       const examDetails = [backSegments.exam,historyBack ? '**歷屆出處：**\n'+historyBack : ''].filter(Boolean).join('\n\n');
       const handle = (result) => {
         lastQueueSnapshot.current={queue,idx};
-        onReview(card.id,result,false,!!card.__retry);
+        onReview(card.id,result,isFreePractice,!!card.__retry);
         // 答錯後隔數張再出現；最多安排 3 次重學，答對才算當天重學通過。
         // 達上限仍保持 Box 1 與隔日到期，不會假裝已掌握。
         const retryCount = Number(card.__retryCount) || 0;
-        if (result === 'again' && retryCount < 3) {
+        if (!isFreePractice && result === 'again' && retryCount < 3) {
           // 隨機分配：約 55% 今日靠後段複習，約 45% 留待明天優先排在最前面複習
           const reviewToday = Math.random() < 0.55;
           if (reviewToday) {
@@ -2255,7 +2360,11 @@ const [speakingType, setSpeakingType] = useState(null);
       };
 
       const onStart = (e) => {
-        if (editingCard || isSealing) return;
+        if (e.isPrimary === false) {
+          onCancel();
+          return;
+        }
+        if (editingCard || isSealing || (isZoomed && e.pointerType === 'touch')) return;
         const activeSel = window.getSelection ? window.getSelection().toString() : '';
         if (activeSel) return;
         if (e.target && e.target.closest && e.target.closest('a, button, input, textarea, select')) return;
@@ -2266,7 +2375,7 @@ const [speakingType, setSpeakingType] = useState(null);
       };
 
       const onMove = (e) => {
-        if (startXRef.current === null || isSealing) return;
+        if (e.isPrimary === false || startXRef.current === null || isSealing) return;
         const sel = window.getSelection ? window.getSelection().toString() : '';
         if (sel) { if (isSwiping) setIsSwiping(false); setSwipeOffset(0); startXRef.current = null; return; }
         const deltaX = e.clientX - startXRef.current;
@@ -2278,7 +2387,7 @@ const [speakingType, setSpeakingType] = useState(null);
       };
 
       const onEnd = (e) => {
-        if (isSealing || startXRef.current === null) return;
+        if (e.isPrimary === false || isSealing || startXRef.current === null) return;
         if (isSwiping) setIsSwiping(false);
         const sel = window.getSelection ? window.getSelection().toString() : '';
         if (sel) {
@@ -2337,7 +2446,7 @@ const [speakingType, setSpeakingType] = useState(null);
             </div>
             <div className="w-full bg-slate-100 h-2 rounded-full mb-1.5"><div className="bg-green-400 h-2 rounded-full transition-all duration-300" style={{width: `${Math.min((progress.completed/totalGoal)*100, 100)}%`}}></div></div>
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-slate-400">{isReviewAll ? '全局亂數剩餘' : `本次${stageLabel}剩餘`}：<span className="font-bold text-blue-500">{queue.length - idx}</span> 張</div>
+              <div className="text-xs text-slate-400">{STUDY_MODES[mode]}剩餘 <span className="font-bold text-blue-500">{queue.length - idx}</span> 張</div>
               <button
                 type="button"
                 disabled={!canUndo}
@@ -2355,7 +2464,7 @@ const [speakingType, setSpeakingType] = useState(null);
             </div>
           </div>
           
-          <div data-tour="rev-card" className={`relative flex-1 min-h-0 ${flipped ? 'select-text' : 'select-none'}`} style={{ touchAction: 'pan-y' }}>
+          <div data-tour="rev-card" className={`relative flex-1 min-h-0 ${flipped ? 'select-text' : 'select-none'}`} style={{ touchAction: cardTouchAction }}>
             <div 
               className={`absolute inset-0 w-full h-full transition-transform transform-style-3d cursor-pointer ${flipped ? 'rotate-y-180' : ''}`}
               style={{ transform: `translateX(${swipeOffset}px) rotate(${swipeOffset * 0.05}deg) ${flipped ? 'rotateY(180deg)' : ''}`, transition: isSwiping ? 'none' : 'transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)' }}
@@ -2431,7 +2540,7 @@ const [speakingType, setSpeakingType] = useState(null);
                   </div>
                 )}
 
-                <div className="flex justify-between items-center mb-2.5 pb-2 border-b border-slate-100 shrink-0">
+                <div className="flex flex-wrap justify-between items-center gap-2 mb-2.5 pb-2 border-b border-slate-100 shrink-0">
                   
                   {/* 左側：目前 Box 標示 ＋ 迷你發音按鈕 */}
                   <div className="flex items-center gap-2">
@@ -2478,7 +2587,7 @@ const [speakingType, setSpeakingType] = useState(null);
                      </button>
                   </div>
                 </div>
-                <div ref={scrollRef} onContextMenu={(e) => e.stopPropagation()} style={{ WebkitUserSelect: "text", userSelect: "text", WebkitTouchCallout: "default" }} className="flex-1 overflow-y-auto overflow-x-hidden touch-pan-y custom-scroll pr-2 pointer-events-auto select-text">
+                <div ref={scrollRef} role="region" aria-label="字卡解析" tabIndex={flipped ? 0 : -1} onContextMenu={(e) => e.stopPropagation()} style={{ touchAction: cardTouchAction, overflowWrap: 'anywhere', WebkitUserSelect: "text", userSelect: "text", WebkitTouchCallout: "default" }} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scroll pr-2 pointer-events-auto select-text">
                   <div className="pt-1 pb-4">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="min-w-0">
@@ -2532,18 +2641,18 @@ const [speakingType, setSpeakingType] = useState(null);
             </div>
           </div>
 
-          <div data-tour="rev-actions" className="shrink-0 mt-2.5 h-16 relative">
-             <div className="flex gap-2.5 justify-center h-full">
-               <button onClick={() => handleWithAnimation('again')} className="flex-1 flex justify-center items-center gap-1.5 bg-red-50 text-red-600 rounded-2xl font-bold text-lg hover:bg-red-100 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
-                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+          <div data-tour="rev-actions" className="shrink-0 mt-2.5 relative">
+             <div className="flex gap-2.5 justify-center min-h-[4rem]">
+               <button onClick={() => handleWithAnimation('again')} className="flex-1 min-w-0 flex flex-wrap justify-center items-center content-center gap-1.5 px-1 py-2 bg-red-50 text-red-600 rounded-2xl font-bold text-lg leading-tight hover:bg-red-100 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+                 <svg className="shrink-0" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
                  不會
                </button>
-               <button onClick={() => setFlipped(prev => !prev)} className="flex-1 flex justify-center items-center gap-1.5 bg-slate-100 text-slate-600 rounded-2xl font-bold text-lg hover:bg-slate-200 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+               <button onClick={() => setFlipped(prev => !prev)} className="flex-1 min-w-0 flex justify-center items-center gap-1.5 px-1 py-2 bg-slate-100 text-slate-600 rounded-2xl font-bold text-lg leading-tight hover:bg-slate-200 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
                  {flipped ? "翻回正面" : "翻開解析"}
                </button>
-               <button onClick={() => handleWithAnimation('good')} className="flex-1 flex justify-center items-center gap-1.5 bg-green-50 text-green-600 rounded-2xl font-bold text-lg hover:bg-green-100 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+               <button onClick={() => handleWithAnimation('good')} className="flex-1 min-w-0 flex flex-wrap justify-center items-center content-center gap-1.5 px-1 py-2 bg-green-50 text-green-600 rounded-2xl font-bold text-lg leading-tight hover:bg-green-100 active:scale-95 transition-transform shadow-sm outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
                  會
-                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                 <svg className="shrink-0" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
                </button>
              </div>
           </div>
