@@ -1392,13 +1392,14 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                   </button>
                 </div>
                 
-                <div className="flex gap-2 mb-3 shrink-0 bg-blue-50 p-1 rounded-xl border border-blue-100/70">
+                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3 shrink-0 bg-blue-50 p-1 rounded-xl border border-blue-100/70">
                    {[
                      { key: 'due', label: STUDY_MODES.due, count: dueCards.length },
                      { key: 'new', label: STUDY_MODES.new, count: newCards.length },
+                     { key: 'free', label: STUDY_MODES.free, count: studyQueues.free.length },
                      { key: 'learned', label: '累計已學', count: cumulativeLearnedCards.length }
                    ].map(tab => (
-                     <button key={tab.key} onClick={() => setDueTab(tab.key)} className={`flex-1 py-2 text-sm font-bold rounded-lg transition-colors ${dueTab === tab.key ? 'bg-white shadow-sm text-blue-700' : 'text-blue-600'}`} aria-pressed={dueTab === tab.key}>
+                     <button key={tab.key} onClick={() => setDueTab(tab.key)} className={`py-2 text-sm font-bold rounded-lg transition-colors ${dueTab === tab.key ? 'bg-white shadow-sm text-blue-700' : 'text-blue-600'}`} aria-pressed={dueTab === tab.key}>
                        {tab.label}<span className="block text-xs">{tab.count} 張</span>
                      </button>
                    ))}
@@ -1416,7 +1417,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                    {dueTab !== 'learned' && (
                     <div className="space-y-2">
                        {studyQueues[dueTab].length === 0 ?
-                         <p className="py-6 text-center font-bold text-slate-500">{dueTab === 'due' ? '目前沒有到期單字' : '目前沒有符合條件的新單字'}</p> :
+                         <p className="py-6 text-center font-bold text-slate-500">{dueTab === 'due' ? '目前沒有到期單字' : '目前沒有符合條件的單字'}</p> :
                          studyQueues[dueTab].map(c => <div key={c.id} className="p-3.5 border border-slate-100 rounded-xl bg-slate-50 font-bold text-slate-700">{c.front}</div>)
                       }
                     </div>
@@ -1570,7 +1571,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                   </div>
                   
                    <StudyCarousel queues={studyQueues} onStart={handleStartLearning} onShowList={mode => {
-                     setDueTab(mode === 'new' ? 'new' : 'due');
+                     setDueTab(mode);
                      setShowDueModal(true);
                    }} />
                 </div>
@@ -2319,10 +2320,9 @@ const [speakingType, setSpeakingType] = useState(null);
         // 達上限仍保持 Box 1 與隔日到期，不會假裝已掌握。
         const retryCount = Number(card.__retryCount) || 0;
         if (!isFreePractice && result === 'again' && retryCount < 3) {
-          // 隨機分配：約 55% 今日靠後段複習，約 45% 留待明天優先排在最前面複習
+          // 有足夠間隔時，約 55% 的錯題會排入本輪重考。
           const reviewToday = Math.random() < 0.55;
           if (reviewToday) {
-            const newQueue = [...queue];
             const goalSize = Math.max(10, Number(totalGoal) || 30);
             const done = Number(progress?.completed) || 0;
             const remToGoal = goalSize - done - 1;
@@ -2334,17 +2334,20 @@ const [speakingType, setSpeakingType] = useState(null);
               const tailOffset = 1 + Math.floor(Math.random() * 4);
               gap = Math.max(8, remToGoal - tailOffset);
             } else if (remToGoal > 0) {
-              // 快達標但尚未超過：維持至少 6~9 張間隔，不致馬上重現
+              // 接近每日目標時仍保留至少 6 張的間隔。
               gap = Math.max(6, remToGoal) + Math.floor(Math.random() * 3);
             } else {
               // 已超過今日目標（加碼練習中）：改以每日目標 45%~75% 動態拉開（如目標 30 則隔 14~22 張）
               gap = waveMin + Math.floor(Math.random() * (waveMax - waveMin + 1));
             }
-            const insertAt = Math.min(idx + 1 + gap, newQueue.length);
-            newQueue.splice(insertAt, 0, { ...card, box: 1, __retry: true, __retryCount: retryCount + 1 });
-            setQueue(newQueue);
+            const insertAt = idx + 1 + gap;
+            if (insertAt <= queue.length) {
+              const newQueue = [...queue];
+              newQueue.splice(insertAt, 0, { ...card, box: 1, __retry: true, __retryCount: retryCount + 1 });
+              setQueue(newQueue);
+            }
           }
-          // 留待明天者不插回今日佇列，因已記為 Box 1 + firstStudied，明天進入學習會自動排在最前面
+          // 未排入本輪的錯題保留在 Box 1，下一個學習日到期。
         }
         setCanUndo(true);setFlipped(false);setIdx(i=>i+1);
       };
