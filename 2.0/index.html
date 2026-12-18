@@ -120,7 +120,11 @@
       const time = Date.parse(card.nextReviewAt);
       return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
     };
-    const getStudyCards = (cards, now) => cards.filter(card => !hasStudiedCard(card) || getReviewTime(card) <= now);
+    const getStudyCards = (cards, now) => {
+      const dueOrNew = cards.filter(card => !hasStudiedCard(card) || getReviewTime(card) <= now);
+      if (dueOrNew.length > 0) return dueOrNew;
+      return cards.filter(card => card.box < 5);
+    };
     const getStudyStage = cards => {
       const counts = [0, 0, 0, 0, 0];
       for (const card of cards) counts[card.box - 1]++;
@@ -150,6 +154,66 @@
       } catch (e) {
         return false;
       }
+    };
+
+    const IDB_NAME = 'LexiCardDB_v20';
+    const IDB_STORE = 'kv';
+    let idbPromise = null;
+    const openLexiDB = () => {
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      if (!idbPromise) {
+        idbPromise = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+            req.onblocked = () => resolve(null);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+      return idbPromise;
+    };
+    const idbGet = async (key) => {
+      const db = await openLexiDB();
+      if (!db) return undefined;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(undefined);
+        } catch (e) {
+          resolve(undefined);
+        }
+      });
+    };
+    const idbSet = async (key, value) => {
+      const db = await openLexiDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch (e) {
+          resolve(false);
+        }
+      });
+    };
+    const requestPersistentStorage = () => {
+      try {
+        if (navigator.storage && typeof navigator.storage.persist === 'function') {
+          navigator.storage.persist().catch(() => {});
+        }
+      } catch (e) {}
     };
 
     const getBoxStyle = (box) => {
@@ -806,8 +870,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
       const [showQuoteEditor, setShowQuoteEditor] = useState(false);
       const [editingQuotes, setEditingQuotes] = useState([]);
       
-      const [cards, setCards] = useState(() => {
-        const loaded = loadWithFallback('lexi_cards', null);
+      const resolveCardsList = (loaded) => {
         if (Array.isArray(loaded) && loaded.length === 0) return loaded;
         const existing = Array.isArray(loaded) ? loaded.map(makeCard).filter(c=>c.front) : [];
         const packSynced = loadWithFallback('lexi_builtin_pack', '');
@@ -828,7 +891,39 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
           return refreshed;
         }
         return existing;
-      });
+      };
+
+      const [idbHydrated, setIdbHydrated] = useState(false);
+      const persistCards = async (nextCards) => {
+        const key = getKey('lexi_cards');
+        const savedToIdb = await idbSet(key, nextCards);
+        let savedToLocal = false;
+        try {
+          localStorage.setItem(key, JSON.stringify(nextCards));
+          savedToLocal = true;
+        } catch (e) {
+          if (savedToIdb) {
+            try { localStorage.removeItem(key); } catch (_) {}
+          }
+        }
+        return savedToIdb || savedToLocal;
+      };
+      const persistActivity = async (nextActivity) => {
+        const key = getKey('lexi_activity');
+        const savedToIdb = await idbSet(key, nextActivity);
+        let savedToLocal = false;
+        try {
+          localStorage.setItem(key, JSON.stringify(nextActivity));
+          savedToLocal = true;
+        } catch (e) {
+          if (savedToIdb) {
+            try { localStorage.removeItem(key); } catch (_) {}
+          }
+        }
+        return savedToIdb || savedToLocal;
+      };
+
+      const [cards, setCards] = useState(() => resolveCardsList(loadWithFallback('lexi_cards', null)));
       
       const [progress, setProgress] = useState(() => loadWithFallback('lexi_prog', { date: getLogicalToday(), completed: 0 }));
       // 每日複習目標只用來顯示進度；不限制新學單字數量。
@@ -911,9 +1006,47 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         }
       }, [availableExamYears, reviewFilterYear]);
 
-      useEffect(() => { try { localStorage.setItem(getKey('lexi_cards'), JSON.stringify(cards)); } catch (e) {} }, [cards, currentUser]);
+      useEffect(() => {
+        let cancelled = false;
+        requestPersistentStorage();
+        (async () => {
+          const [idbCards, idbActivity] = await Promise.all([
+            idbGet(getKey('lexi_cards')),
+            idbGet(getKey('lexi_activity'))
+          ]);
+          if (cancelled) return;
+          if (Array.isArray(idbCards)) {
+            const resolved = resolveCardsList(idbCards);
+            setCards(resolved);
+          } else {
+            await persistCards(resolveCardsList(loadWithFallback('lexi_cards', null)));
+          }
+          if (Array.isArray(idbActivity)) {
+            setStudyActivity(idbActivity);
+          } else {
+            const localAct = loadWithFallback('lexi_activity', []);
+            if (Array.isArray(localAct) && localAct.length) await persistActivity(localAct);
+          }
+          if (!cancelled) setIdbHydrated(true);
+        })();
+        return () => { cancelled = true; };
+      }, [currentUser]);
+
+      useEffect(() => {
+        if (!idbHydrated) return;
+        let cancelled = false;
+        persistCards(cards).then(ok => {
+          if (!cancelled && !ok) {
+            showNotice('字庫儲存失敗：瀏覽器儲存空間不足或受限，請先匯出備份以免資料遺失。', 'error');
+          }
+        });
+        return () => { cancelled = true; };
+      }, [cards, currentUser, idbHydrated]);
       useEffect(() => { try { localStorage.setItem(getKey('lexi_prog'), JSON.stringify(progress)); } catch (e) {} }, [progress, currentUser]);
-      useEffect(() => { try { localStorage.setItem(getKey('lexi_activity'), JSON.stringify(studyActivity)); } catch (e) {} }, [studyActivity, currentUser]);
+      useEffect(() => {
+        if (!idbHydrated) return;
+        persistActivity(studyActivity);
+      }, [studyActivity, currentUser, idbHydrated]);
       useEffect(() => { try { localStorage.setItem(getKey('lexi_settings'), JSON.stringify(settings)); } catch (e) {} }, [settings, currentUser]);
       useEffect(() => { try { localStorage.setItem(getKey('lexi_checkin'), JSON.stringify(checkIn)); } catch (e) {} }, [checkIn, currentUser]);
       useEffect(() => { try { localStorage.setItem(getKey('lexi_quotes'), JSON.stringify(quotes)); } catch (e) {} }, [quotes, currentUser]);
@@ -993,16 +1126,20 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         setView(targetView);
       };
 
-      const handleBulkImport = (text) => {
+      const handleBulkImport = async (text) => {
         if (!String(text).trim()) return showNotice('請先貼上單字資料！', 'error');
         try {
           const parsed=parseBulkText(text);
           if (!parsed.length) return showNotice('未辨識到有效單字；請檢查欄位格式或第一欄是否為英文。', 'error');
           const result=mergeCardLists(cards,parsed);
+          const saved = await persistCards(result.cards);
+          if (!saved) {
+            return showNotice('匯入失敗：瀏覽器儲存空間不足或禁止寫入，無法保存新單字。', 'error');
+          }
           setCards(result.cards);
           const boxEl = document.getElementById('importBox');
           if (boxEl) boxEl.value = '';
-          showNotice(`匯入完成！新增 ${result.added} 字、更新 ${result.updated} 字。重複來源不會重複計星。`, 'success');
+          showNotice(`匯入完成並已永久保存！新增 ${result.added} 字、更新 ${result.updated} 字。重複來源不會重複計星。`, 'success');
         } catch(e) { showNotice('匯入失敗：'+e.message, 'error'); }
       };
       // Android 檔案選擇器有時會因 accept/MIME 對應問題，把純文字檔灰化；
@@ -1034,8 +1171,12 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
           const parsed = parseBulkText(text);
           if (!parsed.length) throw new Error('找不到可辨識的英文單字，請確認第一欄為英文。');
           const result = mergeCardLists(cards, parsed);
+          const saved = await persistCards(result.cards);
+          if (!saved) {
+            throw new Error('瀏覽器儲存空間不足或禁止寫入，無法保存新單字。');
+          }
           setCards(result.cards);
-          showNotice(`「${file.name}」匯入完成！新增 ${result.added} 字，更新 ${result.updated} 字；既有複習進度不會重置。`, 'success');
+          showNotice(`「${file.name}」匯入完成並已永久保存！新增 ${result.added} 字，更新 ${result.updated} 字；既有複習進度不會重置。`, 'success');
         } catch (error) {
           showNotice('單字檔匯入失敗：' + (error.message || '無法讀取檔案。'), 'error');
         } finally {
@@ -1142,7 +1283,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         return true;
       };
 
-      const restoreBackup = data => {
+      const restoreBackup = async data => {
         const activity = data.studyActivity ?? [];
         const restoredProgress = typeof data.progress?.completed === 'number' ? data.progress : progress;
         const restoredSettings = typeof data.settings?.dailyGoal === 'number'
@@ -1150,10 +1291,11 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
         const restoredCheckIn = Array.isArray(data.checkIn?.history) ? data.checkIn : checkIn;
         const restoredQuotes = data.quotes ?? quotes;
         try {
+          const cardsOk = await persistCards(data.cards);
+          const actOk = await persistActivity(activity);
+          if (!cardsOk || !actOk) throw new Error('storage full');
           saveRestoredData({
-            lexi_cards: data.cards,
             lexi_builtin_pack: BUILTIN_PACK_VERSION,
-            lexi_activity: activity,
             lexi_prog: restoredProgress,
             lexi_settings: restoredSettings,
             lexi_checkin: restoredCheckIn,
@@ -1641,6 +1783,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
                 onReview={handleReview} onSealCard={handleSealCard} onUndo={undoReview} onUpdateCard={handleUpdateCard}
                 onDone={() => handleNavigate('dashboard')} onGoSettings={() => handleNavigate('settings')}
                 onStartFree={() => handleStartLearning('free')}
+                onContinueStudy={() => handleStartLearning('study')}
                 progress={{ ...progress, completed: todayAnswerCount }} totalGoal={settings.dailyGoal}
               />
             )}
@@ -2061,7 +2204,7 @@ year 請填實際考試的民國年（不限定年份），question 填題號，
     }
 
     // ================= 手勢辨識與學習引擎 =================
-    function Review({ mode, initialCards, allCards, totalCardsCount, categories, onReview, onSealCard, onUndo, onUpdateCard, onDone, onGoSettings, onStartFree, progress, totalGoal }) {
+    function Review({ mode, initialCards, allCards, totalCardsCount, categories, onReview, onSealCard, onUndo, onUpdateCard, onDone, onGoSettings, onStartFree, onContinueStudy, progress, totalGoal }) {
       const isFreePractice = mode === 'free';
       const generateWeightedQueue = (cards,free=false) => {
         const weight={1:50,2:30,3:15,4:5,5:1};
@@ -2160,15 +2303,37 @@ const [speakingType, setSpeakingType] = useState(null);
       }
 
       if (idx >= queue.length) {
+        const unmasteredCount = allCards.filter(c => c.box < 5).length;
+        const allMastered = !isFreePractice && allCards.length > 0 && unmasteredCount === 0;
+        const heading = isFreePractice
+          ? '自由練習已完成'
+          : !allCards.length
+            ? '目前沒有可開始的單字'
+            : allMastered
+              ? '已全數精通（全達 B5）'
+              : '本輪學習結束';
+        const subtext = isFreePractice
+          ? ''
+          : !allCards.length
+            ? '請回首頁查看學習條件和可用清單。'
+            : allMastered
+              ? '目前條件下的單字已全數達到 B5 精通！'
+              : `還有 ${unmasteredCount} 張單字尚未達到 B5，繼續推進吧！`;
+
         return (
           <div className="text-center py-10 animate-fade-in flex flex-col items-center justify-center h-full">
             <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="#EAB308" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="mb-6 drop-shadow-md"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-            <h2 className="text-2xl font-bold text-slate-800 mb-2">{queue.length ? `${STUDY_MODES[mode]}已完成` : '目前沒有可開始的單字'}</h2>
-            {!queue.length && <p className="text-slate-500 mb-6">請回首頁查看學習條件和可用清單。</p>}
+            <h2 className="text-2xl font-bold text-slate-800 mb-2">{heading}</h2>
+            {subtext && <p className="text-slate-500 mb-6">{subtext}</p>}
             <div className="flex flex-col gap-4 w-full px-4">
               {canUndo && <button onClick={handleUndo} className="w-full py-3 bg-slate-100 text-slate-600 border border-slate-200 font-bold rounded-2xl hover:bg-slate-200">↶ 撤銷上一題</button>}
+              {!isFreePractice && unmasteredCount > 0 && (
+                <button onClick={onContinueStudy} className="w-full py-4 bg-gradient-to-r from-blue-500 to-blue-600 text-white font-bold rounded-2xl shadow-lg hover:shadow-xl active:scale-95 transition-all text-lg outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+                  繼續學習（剩餘 {unmasteredCount} 張未達 B5）
+                </button>
+              )}
               {allCards.length > 0 && (
-                <button onClick={onStartFree} className="w-full py-4 bg-gradient-to-r from-blue-500 to-blue-600 text-white font-bold rounded-2xl shadow-lg hover:shadow-xl active:scale-95 transition-all text-lg outline-none" style={{ WebkitTapHighlightColor: 'transparent' }}>
+                <button onClick={onStartFree} className={`w-full py-4 font-bold rounded-2xl active:scale-95 transition-all text-lg outline-none ${!isFreePractice && unmasteredCount > 0 ? 'bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100' : 'bg-gradient-to-r from-blue-500 to-blue-600 text-white shadow-lg hover:shadow-xl'}`} style={{ WebkitTapHighlightColor: 'transparent' }}>
                   {isFreePractice ? '再練一次' : '開始自由練習'} ({allCards.length} 張)
                 </button>
               )}
