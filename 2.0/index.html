@@ -903,7 +903,7 @@ const splitCardBack = card => {
     exam: exam.join('\n').trim()
   };
 };
-const BUILTIN_PACK_VERSION = 'ntu_b_101_115_unified_1320_v14';
+const BUILTIN_PACK_VERSION = 'ntu_b_101_115_unified_1320_v18';
 const GRAMMAR_PACK_VERSION = 'ntu_grammar_173_detailed_v15';
 const isPhraseCard = c => c?.itemType === 'phrase' || String(c?.category || '').startsWith('片語') || /\s/.test(String(c?.front || '').trim());
 const BUILTIN_ENRICHED_CARDS = (() => {
@@ -1915,6 +1915,128 @@ function LexiCardApp({
   const isPhrasesDeck = activeDeck?.id === 'phrases_80';
   const getKey = base => isDefaultDeck ? `ntuB_${base}_v20_${currentUser}` : `ntuB_${base}_v20_${currentUser}_${activeDeck.id}`;
   const [showDeckModal, setShowDeckModal] = useState(false);
+  const [audioDiagStatus, setAudioDiagStatus] = useState(null);
+  const [isRepairingDecks, setIsRepairingDecks] = useState(false);
+  const handleRepairBuiltinDecks = async () => {
+    if (isRepairingDecks) return;
+    setIsRepairingDecks(true);
+    try {
+      const defKey = `ntuB_lexi_cards_v20_${currentUser}`;
+      const defPackKey = `ntuB_lexi_builtin_pack_v20_${currentUser}`;
+      let rawDef = await idbGet(defKey);
+      if (!Array.isArray(rawDef) || !rawDef.length) {
+        try {
+          rawDef = JSON.parse(localStorage.getItem(defKey) || '[]');
+        } catch (e) {
+          rawDef = [];
+        }
+      }
+      const existingDef = (Array.isArray(rawDef) ? rawDef : []).map(makeCard).filter(c => c.front);
+      const mergedDef = mergeCardLists(existingDef, BUILTIN_ENRICHED_CARDS);
+      const builtinMap = new Map(BUILTIN_ENRICHED_CARDS.map(c => [normalizeWord(c.front), c]));
+      const refreshedDef = mergedDef.cards.map(c => {
+        const b = builtinMap.get(normalizeWord(c.front));
+        if (!b) return c;
+        const cleanedOcc = (c.occurrences || []).filter(o => o.question !== '高頻補充');
+        return {
+          ...c,
+          itemType: b.itemType || c.itemType,
+          category: b.category || c.category,
+          phonetic: b.phonetic || c.phonetic || '',
+          pos: b.pos || c.pos || '',
+          forms: b.forms || c.forms || '',
+          back: b.back,
+          occurrences: dedupeOccurrences([...cleanedOcc, ...b.occurrences])
+        };
+      });
+      await idbSet(defKey, refreshedDef);
+      try {
+        localStorage.setItem(defPackKey, JSON.stringify(BUILTIN_PACK_VERSION));
+      } catch (e) {}
+      if (isDefaultDeck) setCards(refreshedDef);
+      const gramKey = `ntuB_lexi_cards_v20_${currentUser}_grammar_50`;
+      const gramPackKey = `ntuB_lexi_builtin_pack_v20_${currentUser}_grammar_50`;
+      let rawGram = await idbGet(gramKey);
+      if (!Array.isArray(rawGram) || !rawGram.length) {
+        try {
+          rawGram = JSON.parse(localStorage.getItem(gramKey) || '[]');
+        } catch (e) {
+          rawGram = [];
+        }
+      }
+      const existingGram = (Array.isArray(rawGram) ? rawGram : []).map(makeCard).filter(c => c.front);
+      const mergedGram = existingGram.length ? existingGram.map(c => ({
+        ...c
+      })) : BUILTIN_GRAMMAR_CARDS.map(makeCard).filter(c => c.front);
+      if (existingGram.length) {
+        const byFront = new Map(mergedGram.map(c => [String(c.front || '').trim().toLowerCase(), c]));
+        for (const raw of BUILTIN_GRAMMAR_CARDS) {
+          const k = String(raw.front || '').trim().toLowerCase();
+          if (!k) continue;
+          const prev = byFront.get(k);
+          if (!prev) mergedGram.push(makeCard(raw));else {
+            if (raw.occurrences && raw.occurrences.length) {
+              prev.occurrences = dedupeOccurrences([...(prev.occurrences || []), ...raw.occurrences]);
+            }
+            prev.back = raw.back;
+            prev.category = raw.category || prev.category;
+          }
+        }
+      }
+      await idbSet(gramKey, mergedGram);
+      try {
+        localStorage.setItem(gramPackKey, JSON.stringify(GRAMMAR_PACK_VERSION));
+      } catch (e) {}
+      if (isGrammarDeck) setCards(mergedGram);
+      showNotice(`已更新完成！臺大英文 B 共 ${refreshedDef.length} 字、文法卡 ${mergedGram.length} 題（學習進度完整保留）`, 'success');
+    } catch (err) {
+      showNotice('修復時發生錯誤，請先下載備份後重試。', 'error');
+    } finally {
+      setIsRepairingDecks(false);
+    }
+  };
+  const handleForceReloadLatest = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (e) {}
+    const base = window.location.origin && window.location.origin !== 'null' ? window.location.origin + window.location.pathname : window.location.href.split('?')[0];
+    window.location.replace(`${base}?v=${Date.now()}`);
+  };
+  const handleTestAudioStatus = async () => {
+    setAudioDiagStatus({
+      state: 'checking',
+      text: '正在檢測高音質音檔連線…'
+    });
+    try {
+      const res = await fetch('./audio/advocate.mp3', {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        playBoostedWordAudio('advocate', 1.0, settings.wordVolume || 140);
+        setAudioDiagStatus({
+          state: 'ok',
+          text: '高音質外部音檔正常（已試播 advocate）'
+        });
+      } else {
+        setAudioDiagStatus({
+          state: 'warn',
+          text: `找不到外部音檔（HTTP ${res.status}），目前自動改用手機語音`
+        });
+      }
+    } catch (e) {
+      setAudioDiagStatus({
+        state: 'warn',
+        text: '目前離線或無法存取外部音檔，自動改用手機內建語音'
+      });
+    }
+  };
   const [barsReady, setBarsReady] = useState(false);
   const boxChartRef = useRef(null);
   const gyroEnabledRef = useRef(false);
@@ -2155,7 +2277,7 @@ function LexiCardApp({
       }
       return BUILTIN_ENRICHED_CARDS.map(makeCard).filter(c => c.front);
     }
-    if (packSynced !== BUILTIN_PACK_VERSION) {
+    if (packSynced !== BUILTIN_PACK_VERSION || BUILTIN_ENRICHED_CARDS.length >= 1000 && existing.length < 1000) {
       const merged = mergeCardLists(existing, BUILTIN_ENRICHED_CARDS);
       const builtinMap = new Map(BUILTIN_ENRICHED_CARDS.map(c => [normalizeWord(c.front), c]));
       const refreshed = merged.cards.map(c => {
@@ -2339,6 +2461,9 @@ function LexiCardApp({
       if (Array.isArray(idbCards)) {
         const resolved = resolveCardsList(idbCards, true);
         setCards(resolved);
+        if (resolved.length !== idbCards.length) {
+          await persistCards(resolved);
+        }
       } else {
         const resolved = resolveCardsList(loadWithFallback('lexi_cards', null), true);
         setCards(resolved);
@@ -3620,8 +3745,8 @@ function LexiCardApp({
   }, "\u7E3D\u8A08 ", cards.filter(c => !c.isHidden).length, " \u5B57")), React.createElement("div", {
     className: "flex justify-between items-end gap-2 px-1"
   }, boxStats.map((count, i) => {
-    const max = Math.max(...boxStats, 1);
-    const heightPct = count === 0 ? 0 : Math.min(100, 4 + count / max * 96);
+    const totalActive = Math.max(boxStats.reduce((a, b) => a + b, 0), 1);
+    const heightPct = count === 0 ? 0 : count >= totalActive ? 100 : Math.min(98, Math.max(6, count / totalActive * 100));
     const styles = [{
       bg: 'linear-gradient(to top, #dc2626, #f43f5e, #fb7185)',
       text: 'text-red-500',
@@ -4128,7 +4253,43 @@ function LexiCardApp({
       playBoostedWordAudio('advocate', 1.0, val);
     },
     className: `py-1.5 px-1 rounded-lg text-[11px] font-bold transition-colors outline-none ${(settings.wordVolume || 140) === val ? 'bg-blue-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'}`
-  }, lbl))))), React.createElement("div", null, React.createElement("h2", {
+  }, lbl))))), React.createElement("div", null, React.createElement("div", {
+    className: "flex items-center justify-between mb-3"
+  }, React.createElement("h2", {
+    className: "text-xl font-bold text-blue-900"
+  }, "\u624B\u6A5F\u7AEF\u5B57\u5EAB\u7DAD\u8B77\u8207\u66F4\u65B0"), React.createElement("span", {
+    className: "text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-100"
+  }, "v18")), React.createElement("div", {
+    className: "bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2.5"
+  }, React.createElement("p", {
+    className: "text-xs text-slate-500 leading-relaxed"
+  }, "\u76EE\u524D\u7248\u672C\u5167\u5EFA ", React.createElement("b", null, BUILTIN_ENRICHED_CARDS.length), " \u7D44\u55AE\u5B57\u7247\u8A9E\u3001", React.createElement("b", null, BUILTIN_GRAMMAR_CARDS.length), " \u984C\u8A73\u89E3\u6587\u6CD5\u5361\u3002\u9047\u5230\u5B57\u6578\u6C92\u540C\u6B65\u3001\u89E3\u6790\u6C92\u66F4\u65B0\u6216\u7DB2\u9801\u5361\u5FEB\u53D6\u6642\uFF0C\u76F4\u63A5\u9EDE\u4E0B\u65B9\u6309\u9215\u4FEE\u5FA9\uFF08", React.createElement("b", null, "\u4E0D\u5F71\u97FF\u4EFB\u4F55\u5B78\u7FD2\u9032\u5EA6"), "\uFF09\u3002"), React.createElement("button", {
+    type: "button",
+    disabled: isRepairingDecks,
+    onClick: handleRepairBuiltinDecks,
+    className: "w-full py-3 px-4 bg-blue-600 text-white font-bold text-sm rounded-xl hover:bg-blue-700 active:scale-[0.98] transition-all shadow-sm disabled:opacity-60 outline-none",
+    style: {
+      WebkitTapHighlightColor: 'transparent'
+    }
+  }, isRepairingDecks ? '正在補齊與更新中…' : '一鍵補齊字庫並更新最新解析（保留進度）'), React.createElement("div", {
+    className: "grid grid-cols-2 gap-2.5"
+  }, React.createElement("button", {
+    type: "button",
+    onClick: handleForceReloadLatest,
+    className: "py-2.5 px-3 bg-white text-slate-700 border border-slate-200 font-bold text-xs rounded-xl hover:bg-slate-100 active:scale-95 transition-all outline-none",
+    style: {
+      WebkitTapHighlightColor: 'transparent'
+    }
+  }, "\u6E05\u9664\u5FEB\u53D6\u8F09\u5165\u6700\u65B0\u7248"), React.createElement("button", {
+    type: "button",
+    onClick: handleTestAudioStatus,
+    className: "py-2.5 px-3 bg-white text-slate-700 border border-slate-200 font-bold text-xs rounded-xl hover:bg-slate-100 active:scale-95 transition-all outline-none",
+    style: {
+      WebkitTapHighlightColor: 'transparent'
+    }
+  }, "\u6AA2\u6E2C\u9AD8\u97F3\u8CEA\u97F3\u6A94")), audioDiagStatus && React.createElement("div", {
+    className: `text-xs font-bold px-3 py-2 rounded-xl border ${audioDiagStatus.state === 'ok' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : audioDiagStatus.state === 'warn' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`
+  }, audioDiagStatus.text))), React.createElement("div", null, React.createElement("h2", {
     "data-tour": "set-backup",
     className: "text-xl font-bold text-blue-900 mb-3"
   }, "\u5099\u4EFD\u8207\u9084\u539F"), React.createElement("div", {
