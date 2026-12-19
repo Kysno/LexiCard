@@ -1936,63 +1936,94 @@ function LexiCardApp({
   }, [view, activeDeck?.id]);
   useEffect(() => {
     if (view !== 'dashboard') return;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent || '') || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
     let targetX = 0,
       currentX = 0,
       velX = 0;
     let targetY = 0,
       currentY = 0,
       velY = 0;
+    let targetAngle = 0,
+      currentAngle = 0,
+      velAngle = 0;
+    let hasMotionGravity = false;
     let rafId = 0;
-    const onOrientation = e => {
-      if (typeof e.gamma !== 'number' || Number.isNaN(e.gamma)) return;
-      gyroEnabledRef.current = true;
-      const gx = Math.max(-45, Math.min(45, e.gamma));
-      targetX = -(gx / 45) * 18;
-      targetTilt = Math.max(-26, Math.min(26, -gx * 0.65));
-      if (typeof e.beta === 'number' && !Number.isNaN(e.beta)) {
-        const gb = Math.max(-35, Math.min(35, e.beta - 45));
-        targetY = gb / 35 * 12;
-      }
+    const applyScreenRotation = (gx, gy) => {
+      const sAngle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number' ? window.screen.orientation.angle : typeof window.orientation === 'number' ? window.orientation : 0) * (Math.PI / 180);
+      if (!sAngle) return [gx, gy];
+      const c = Math.cos(sAngle),
+        s = Math.sin(sAngle);
+      return [gx * c + gy * s, -gx * s + gy * c];
     };
     const onMotion = e => {
-      const acc = e.acceleration || e.accelerationIncludingGravity;
-      if (!acc || typeof acc.x !== 'number' || Number.isNaN(acc.x)) return;
-      const impulse = Math.max(-10, Math.min(10, acc.x * 1.1));
-      if (Math.abs(impulse) > 1.2) {
-        velTilt += impulse * 0.32;
+      const ag = e.accelerationIncludingGravity;
+      if (ag && typeof ag.x === 'number' && typeof ag.y === 'number' && !Number.isNaN(ag.x) && !Number.isNaN(ag.y)) {
+        gyroEnabledRef.current = true;
+        hasMotionGravity = true;
+        const rawGx = isIOS ? ag.x : -ag.x;
+        const rawGy = isIOS ? -ag.y : ag.y;
+        const [gx, gy] = applyScreenRotation(rawGx, rawGy);
+        const mag = Math.hypot(gx, gy);
+        if (mag > 1.8) {
+          targetAngle = Math.atan2(-gx, gy) * (180 / Math.PI);
+          targetX = Math.max(-18, Math.min(18, -(gx / mag) * 14));
+          targetY = Math.max(-12, Math.min(12, -(gy / mag) * 8));
+        }
+      }
+      const lin = e.acceleration;
+      if (lin && typeof lin.x === 'number' && !Number.isNaN(lin.x)) {
+        const impulse = Math.max(-12, Math.min(12, lin.x * 1.25));
+        if (Math.abs(impulse) > 1.1) {
+          velAngle += impulse * 0.48;
+        }
       }
     };
-    let targetTilt = 0,
-      currentTilt = 0,
-      velTilt = 0;
+    const onOrientation = e => {
+      if (hasMotionGravity) return;
+      if (typeof e.gamma !== 'number' || typeof e.beta !== 'number' || Number.isNaN(e.gamma) || Number.isNaN(e.beta)) return;
+      gyroEnabledRef.current = true;
+      const bRad = e.beta * (Math.PI / 180);
+      const gRad = e.gamma * (Math.PI / 180);
+      const [gx, gy] = applyScreenRotation(Math.sin(gRad), Math.sin(bRad) * Math.cos(gRad));
+      const mag = Math.hypot(gx, gy);
+      if (mag > 0.18) {
+        targetAngle = Math.atan2(-gx, gy) * (180 / Math.PI);
+        targetX = -(gx / mag) * 14;
+        targetY = -(gy / mag) * 8;
+      }
+    };
     const startTs = performance.now();
     const tick = now => {
       velX = (velX + (targetX - currentX) * 0.14) * 0.80;
       currentX += velX;
       velY = (velY + (targetY - currentY) * 0.14) * 0.80;
       currentY += velY;
-      velTilt = (velTilt + (targetTilt - currentTilt) * 0.11) * 0.86;
-      currentTilt += velTilt;
+      const diff = (targetAngle - currentAngle + 540) % 360 - 180;
+      velAngle = (velAngle + diff * 0.085) * 0.85;
+      currentAngle += velAngle;
       const t = ((now || performance.now()) - startTs) / 1000;
-      const ambientWave = Math.sin(t * 2.15) * 2.2 + Math.sin(t * 1.35 + 0.8) * 0.9;
-      const finalTilt = Math.max(-28, Math.min(28, currentTilt + ambientWave));
-      const waveY = Math.cos(t * 2.15) * 1.0;
+      const ambientWave = Math.sin(t * 2.15) * 2.0 + Math.sin(t * 1.35 + 0.8) * 0.8;
+      const finalAngle = currentAngle + ambientWave;
+      const rad = finalAngle * (Math.PI / 180);
+      const spanPx = 24 * Math.abs(Math.sin(rad)) + 96 * Math.abs(Math.cos(rad));
+      const waveY = Math.cos(t * 2.15) * 0.9;
       if (boxChartRef.current) {
         boxChartRef.current.style.setProperty('--drift-x', `${currentX.toFixed(2)}px`);
         boxChartRef.current.style.setProperty('--drift-y', `${currentY.toFixed(2)}px`);
         boxChartRef.current.style.setProperty('--sway-x', `${(currentX * 0.38).toFixed(2)}px`);
         boxChartRef.current.style.setProperty('--sway-y', `${(currentY * 0.25).toFixed(2)}px`);
-        boxChartRef.current.style.setProperty('--liquid-tilt', `${finalTilt.toFixed(2)}deg`);
+        boxChartRef.current.style.setProperty('--liquid-angle', `${finalAngle.toFixed(2)}deg`);
+        boxChartRef.current.style.setProperty('--liquid-span', `${spanPx.toFixed(2)}px`);
         boxChartRef.current.style.setProperty('--liquid-bob', `${waveY.toFixed(2)}px`);
       }
       rafId = requestAnimationFrame(tick);
     };
-    window.addEventListener('deviceorientation', onOrientation, true);
     window.addEventListener('devicemotion', onMotion, true);
+    window.addEventListener('deviceorientation', onOrientation, true);
     rafId = requestAnimationFrame(tick);
     return () => {
-      window.removeEventListener('deviceorientation', onOrientation, true);
       window.removeEventListener('devicemotion', onMotion, true);
+      window.removeEventListener('deviceorientation', onOrientation, true);
       cancelAnimationFrame(rafId);
     };
   }, [view]);
@@ -3691,26 +3722,28 @@ function LexiCardApp({
     }, count), React.createElement("div", {
       className: "relative w-6 h-24 rounded-full bg-slate-100/95 border border-slate-200/70 overflow-hidden shadow-inner"
     }, count > 0 && React.createElement("div", {
-      className: "absolute bottom-0 left-0 right-0",
+      className: "absolute inset-0 overflow-hidden",
       style: {
-        height: barsReady ? `${heightPct}%` : '0%',
-        transition: `height 780ms cubic-bezier(0.22, 1, 0.36, 1) ${i * 65}ms`
+        marginTop: barsReady ? '0px' : '96px',
+        transition: `margin-top 780ms cubic-bezier(0.22, 1, 0.36, 1) ${i * 65}ms`
       }
     }, React.createElement("div", {
-      className: `absolute ${heightPct >= 99.9 ? '-top-3' : 'top-0'} -bottom-4 -left-[60%] -right-[60%] overflow-hidden`,
-      style: {
+      className: heightPct >= 99.9 ? 'absolute inset-0 overflow-hidden' : 'absolute left-1/2 top-1/2 w-[220px] h-[220px] -ml-[110px] overflow-hidden',
+      style: heightPct >= 99.9 ? {
+        background: styles.bg
+      } : {
         background: styles.bg,
         transformOrigin: '50% 0%',
-        transform: heightPct >= 99.9 ? 'none' : 'translateY(var(--liquid-bob, 0px)) rotate(var(--liquid-tilt, 0deg))',
-        willChange: heightPct >= 99.9 ? 'auto' : 'transform'
+        transform: `rotate(var(--liquid-angle, 0deg)) translateY(calc(${(0.5 - heightPct / 100).toFixed(4)} * var(--liquid-span, 96px) + var(--liquid-bob, 0px)))`,
+        willChange: 'transform'
       }
     }, heightPct < 99.9 && React.createElement("div", {
       className: "pointer-events-none absolute top-0 left-0 right-0 h-[2px]",
       style: {
-        background: 'linear-gradient(90deg, rgba(255,255,255,0.25), rgba(255,255,255,0.8), rgba(255,255,255,0.25))'
+        background: 'linear-gradient(90deg, rgba(255,255,255,0.2), rgba(255,255,255,0.85), rgba(255,255,255,0.2))'
       }
     }), React.createElement("div", {
-      className: "box-particle-layer pointer-events-none absolute inset-0 overflow-hidden"
+      className: heightPct >= 99.9 ? 'box-particle-layer pointer-events-none absolute inset-0 overflow-hidden' : 'box-particle-layer pointer-events-none absolute top-0 left-[94px] w-[32px] h-[96px] overflow-hidden'
     }, particles.map((pt, pi) => React.createElement("span", {
       key: pi,
       className: "box-particle absolute",
@@ -5171,6 +5204,23 @@ function Review({
     if (onSessionProgress) onSessionProgress(queue, idx);
   }, [queue, idx]);
   const [flipped, setFlipped] = useState(false);
+  const [isFlipping, setIsFlipping] = useState(false);
+  const flipTimerRef = useRef(null);
+  const hadDraggedRef = useRef(false);
+  const triggerFlip = nextVal => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+    setIsFlipping(true);
+    setFlipped(prev => typeof nextVal === 'function' ? nextVal(prev) : nextVal);
+    flipTimerRef.current = setTimeout(() => setIsFlipping(false), 430);
+  };
+  const resetFlipImmediate = val => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+    setIsFlipping(false);
+    setFlipped(val);
+  };
+  useEffect(() => () => {
+    if (flipTimerRef.current) clearTimeout(flipTimerRef.current);
+  }, []);
   const [selectedOpt, setSelectedOpt] = useState(null);
   useEffect(() => {
     setSelectedOpt(null);
@@ -5203,7 +5253,7 @@ function Review({
     const previous = lastQueueSnapshot.current;
     setQueue(previous.queue);
     setIdx(previous.idx);
-    setFlipped(true);
+    resetFlipImmediate(true);
     setCanUndo(false);
     lastQueueSnapshot.current = null;
   };
@@ -5358,11 +5408,11 @@ function Review({
       }
     }
     setCanUndo(true);
-    setFlipped(false);
+    resetFlipImmediate(false);
     setIdx(i => i + 1);
   };
   const skip = () => {
-    setFlipped(false);
+    resetFlipImmediate(false);
     setIdx(i => i + 1);
   };
   const triggerSeal = () => {
@@ -5425,6 +5475,7 @@ function Review({
     startXRef.current = e.clientX;
     startYRef.current = e.clientY;
     startTimeRef.current = Date.now();
+    hadDraggedRef.current = false;
   };
   const onMove = e => {
     if (isMcq || e.isPrimary === false || startXRef.current === null || isSealing) return;
@@ -5437,6 +5488,7 @@ function Review({
     }
     const deltaX = e.clientX - startXRef.current;
     const deltaY = e.clientY - startYRef.current;
+    if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) hadDraggedRef.current = true;
     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 14) {
       if (!isSwiping) setIsSwiping(true);
       setSwipeOffset(deltaX);
@@ -5456,8 +5508,8 @@ function Review({
     const deltaY = e.clientY - startYRef.current;
     const deltaTime = Date.now() - startTimeRef.current;
     const finalSwipe = Math.abs(swipeOffset) > 10 ? swipeOffset : Math.abs(deltaX) > Math.abs(deltaY) * 1.2 ? deltaX : 0;
-    if (!isMcq && finalSwipe > 80) handleWithAnimation('good');else if (!isMcq && finalSwipe < -80) handleWithAnimation('again');else if (Math.abs(deltaX) < 15 && Math.abs(deltaY) < 15 && deltaTime < 400) {
-      setFlipped(prev => !prev);
+    if (!isMcq && finalSwipe > 80) handleWithAnimation('good');else if (!isMcq && finalSwipe < -80) handleWithAnimation('again');else if (!hadDraggedRef.current && Math.abs(deltaX) < 15 && Math.abs(deltaY) < 15 && deltaTime < 400) {
+      triggerFlip(prev => !prev);
       setSwipeOffset(0);
     } else {
       setSwipeOffset(0);
@@ -5470,6 +5522,7 @@ function Review({
     setSwipeOffset(0);
     startXRef.current = null;
     startYRef.current = null;
+    hadDraggedRef.current = false;
   };
   const getFrontGlow = () => {
     if (flipped) return 'border border-slate-100 shadow-md';
@@ -5630,7 +5683,9 @@ function Review({
     onPointerDown: onStart,
     onPointerMove: onMove,
     onPointerUp: onEnd,
-    onPointerLeave: onEnd,
+    onPointerLeave: e => {
+      if (e.pointerType === 'mouse') onEnd(e);
+    },
     onPointerCancel: onCancel,
     onContextMenu: e => {
       if (!flipped) e.preventDefault();
@@ -5639,11 +5694,11 @@ function Review({
     className: "relative w-full h-full transform-style-3d",
     style: {
       transform: flipped ? 'rotateY(180deg)' : 'rotateY(0deg)',
-      transition: isSwiping ? 'none' : 'transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)'
+      transition: isFlipping ? 'transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none'
     }
   }, React.createElement("div", {
     "aria-hidden": flipped,
-    className: `absolute inset-0 backface-hidden bg-white rounded-3xl overflow-hidden flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-none z-0' : 'pointer-events-auto z-20'} ${flipped && (isSwiping || swipeOffset !== 0) ? 'invisible opacity-0' : ''} ${isMcq ? 'p-3.5 sm:p-5' : 'justify-between p-6'} ${getFrontGlow()}`
+    className: `absolute inset-0 backface-hidden bg-white rounded-3xl overflow-hidden flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-none z-0' : 'pointer-events-auto z-20'} ${flipped && !isFlipping ? 'hidden' : ''} ${isMcq ? 'p-3.5 sm:p-5' : 'justify-between p-6'} ${getFrontGlow()}`
   }, !isMcq && swipeOffset > 30 && !flipped && React.createElement("div", {
     className: "absolute top-10 left-10 z-50 border-4 border-green-500 text-green-500 font-black text-3xl px-4 py-1 rounded-xl transform -rotate-12 opacity-80 pointer-events-none"
   }, "\u6703"), !isMcq && swipeOffset < -30 && !flipped && React.createElement("div", {
@@ -5711,7 +5766,7 @@ function Review({
     type: "button",
     onClick: e => {
       e.stopPropagation();
-      setFlipped(true);
+      triggerFlip(true);
     },
     className: `w-full px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-between gap-2 active:scale-[0.99] transition-all outline-none animate-fade-in ${mcqCorrect ? 'bg-emerald-50/90 border-emerald-200 text-emerald-700 hover:bg-emerald-100/80' : 'bg-rose-50/90 border-rose-200 text-rose-700 hover:bg-rose-100/80'}`,
     style: {
@@ -5795,7 +5850,7 @@ function Review({
     className: "absolute bottom-0 left-0 right-0 pb-4 pt-3 bg-gradient-to-t from-white via-white/95 to-transparent text-slate-300 font-bold text-xs pointer-events-none flex items-center justify-center gap-1.5"
   }, "\u8F15\u89F8\u5361\u7247\u7FFB\u9762 \u2022 \u5DE6\u53F3\u6ED1\u52D5\u7B54\u984C"))), React.createElement("div", {
     "aria-hidden": !flipped,
-    className: `absolute inset-0 backface-hidden bg-white rounded-3xl px-4 py-4 rotate-y-180 flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-auto z-20' : 'pointer-events-none z-0'} ${!flipped && (isSwiping || swipeOffset !== 0) ? 'invisible opacity-0' : ''} ${getDynamicGlow()}`
+    className: `absolute inset-0 backface-hidden bg-white rounded-3xl px-4 py-4 rotate-y-180 flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-auto z-20' : 'pointer-events-none z-0'} ${!flipped && !isFlipping ? 'hidden' : ''} ${getDynamicGlow()}`
   }, isSealing && React.createElement("div", {
     className: "absolute inset-0 z-[100] flex items-center justify-center bg-white/40 backdrop-blur-[2px] rounded-3xl overflow-hidden"
   }, React.createElement("div", {
@@ -6019,7 +6074,7 @@ function Review({
     className: "flex gap-2.5 justify-center min-h-[3.75rem]"
   }, !mcqAnswered ? flipped ? React.createElement(React.Fragment, null, React.createElement("button", {
     type: "button",
-    onClick: () => setFlipped(false),
+    onClick: () => triggerFlip(false),
     className: "flex-1 min-w-0 flex justify-center items-center px-3 py-2 bg-blue-50 text-blue-600 rounded-2xl font-bold text-base hover:bg-blue-100 active:scale-95 transition-all outline-none",
     style: {
       WebkitTapHighlightColor: 'transparent'
@@ -6035,14 +6090,14 @@ function Review({
     className: "flex-[1.3] min-w-0 flex justify-center items-center px-3 py-2 bg-slate-50 border border-slate-200/80 text-slate-400 rounded-2xl font-bold text-sm select-none"
   }, "\u8ACB\u9EDE\u9078\u4E0A\u65B9\u9078\u9805\u4F5C\u7B54"), React.createElement("button", {
     type: "button",
-    onClick: () => setFlipped(true),
+    onClick: () => triggerFlip(true),
     className: "flex-1 min-w-0 flex justify-center items-center px-3 py-2 bg-slate-100 text-slate-600 rounded-2xl font-bold text-base hover:bg-slate-200 active:scale-95 transition-all outline-none",
     style: {
       WebkitTapHighlightColor: 'transparent'
     }
   }, "\u76F4\u63A5\u770B\u89E3\u6790")) : React.createElement(React.Fragment, null, React.createElement("button", {
     type: "button",
-    onClick: () => setFlipped(prev => !prev),
+    onClick: () => triggerFlip(prev => !prev),
     className: "flex-1 min-w-0 flex justify-center items-center px-3 py-2 bg-slate-100 text-slate-700 rounded-2xl font-bold text-base hover:bg-slate-200 active:scale-95 transition-all outline-none",
     style: {
       WebkitTapHighlightColor: 'transparent'
@@ -6080,7 +6135,7 @@ function Review({
   }), React.createElement("polyline", {
     points: "12 19 5 12 12 5"
   })), "\u4E0D\u6703"), React.createElement("button", {
-    onClick: () => setFlipped(prev => !prev),
+    onClick: () => triggerFlip(prev => !prev),
     className: "flex-1 min-w-0 flex justify-center items-center gap-1.5 px-1 py-2 bg-slate-100 text-slate-600 rounded-2xl font-bold text-lg leading-tight hover:bg-slate-200 active:scale-95 transition-transform shadow-sm outline-none",
     style: {
       WebkitTapHighlightColor: 'transparent'
