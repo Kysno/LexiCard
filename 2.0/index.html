@@ -5621,10 +5621,11 @@ function Review({
       touchAction: 'pan-y'
     }
   }, React.createElement("div", {
-    className: `absolute inset-0 w-full h-full transition-transform cursor-pointer ${flipped || isSwiping || swipeOffset !== 0 ? 'transform-style-3d' : ''} ${flipped ? 'rotate-y-180' : ''}`,
+    className: "absolute inset-0 w-full h-full cursor-pointer",
     style: {
-      transform: !flipped && !isSwiping && swipeOffset === 0 ? 'none' : `translateX(${swipeOffset}px) rotate(${swipeOffset * 0.05}deg) ${flipped ? 'rotateY(180deg)' : ''}`,
-      transition: isSwiping ? 'none' : 'transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)'
+      transform: swipeOffset === 0 ? 'none' : `translateX(${swipeOffset}px) rotate(${swipeOffset * 0.05}deg)`,
+      transition: isSwiping ? 'none' : 'transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1)',
+      willChange: isSwiping || swipeOffset !== 0 ? 'transform' : 'auto'
     },
     onPointerDown: onStart,
     onPointerMove: onMove,
@@ -5635,8 +5636,14 @@ function Review({
       if (!flipped) e.preventDefault();
     }
   }, React.createElement("div", {
+    className: "relative w-full h-full transform-style-3d",
+    style: {
+      transform: flipped ? 'rotateY(180deg)' : 'rotateY(0deg)',
+      transition: isSwiping ? 'none' : 'transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)'
+    }
+  }, React.createElement("div", {
     "aria-hidden": flipped,
-    className: `absolute inset-0 backface-hidden bg-white rounded-3xl overflow-hidden flex flex-col transition-all duration-200 ${flipped ? 'pointer-events-none z-0' : 'pointer-events-auto z-20'} ${isMcq ? 'p-3.5 sm:p-5' : 'justify-between p-6'} ${getFrontGlow()}`
+    className: `absolute inset-0 backface-hidden bg-white rounded-3xl overflow-hidden flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-none z-0' : 'pointer-events-auto z-20'} ${flipped && (isSwiping || swipeOffset !== 0) ? 'invisible opacity-0' : ''} ${isMcq ? 'p-3.5 sm:p-5' : 'justify-between p-6'} ${getFrontGlow()}`
   }, !isMcq && swipeOffset > 30 && !flipped && React.createElement("div", {
     className: "absolute top-10 left-10 z-50 border-4 border-green-500 text-green-500 font-black text-3xl px-4 py-1 rounded-xl transform -rotate-12 opacity-80 pointer-events-none"
   }, "\u6703"), !isMcq && swipeOffset < -30 && !flipped && React.createElement("div", {
@@ -5788,7 +5795,7 @@ function Review({
     className: "absolute bottom-0 left-0 right-0 pb-4 pt-3 bg-gradient-to-t from-white via-white/95 to-transparent text-slate-300 font-bold text-xs pointer-events-none flex items-center justify-center gap-1.5"
   }, "\u8F15\u89F8\u5361\u7247\u7FFB\u9762 \u2022 \u5DE6\u53F3\u6ED1\u52D5\u7B54\u984C"))), React.createElement("div", {
     "aria-hidden": !flipped,
-    className: `absolute inset-0 backface-hidden bg-white rounded-3xl px-4 py-4 rotate-y-180 flex flex-col transition-all duration-200 ${flipped ? 'pointer-events-auto z-20' : 'pointer-events-none z-0'} ${getDynamicGlow()}`
+    className: `absolute inset-0 backface-hidden bg-white rounded-3xl px-4 py-4 rotate-y-180 flex flex-col transition-shadow duration-200 ${flipped ? 'pointer-events-auto z-20' : 'pointer-events-none z-0'} ${!flipped && (isSwiping || swipeOffset !== 0) ? 'invisible opacity-0' : ''} ${getDynamicGlow()}`
   }, isSealing && React.createElement("div", {
     className: "absolute inset-0 z-[100] flex items-center justify-center bg-white/40 backdrop-blur-[2px] rounded-3xl overflow-hidden"
   }, React.createElement("div", {
@@ -6005,7 +6012,7 @@ function Review({
     className: "p-3 rounded-2xl bg-blue-50/40"
   }, React.createElement(FormattedText, {
     text: examDetails
-  })))))))), React.createElement("div", {
+  }))))))))), React.createElement("div", {
     "data-tour": "rev-actions",
     className: "shrink-0 mt-2.5 relative"
   }, isMcq ? React.createElement("div", {
