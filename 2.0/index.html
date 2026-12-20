@@ -4577,7 +4577,7 @@ function LexiCardApp({
     className: "text-xl font-bold text-blue-900"
   }, "\u624B\u6A5F\u7AEF\u5B57\u5EAB\u7DAD\u8B77\u8207\u66F4\u65B0"), React.createElement("span", {
     className: "text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-100"
-  }, "v24")), React.createElement("div", {
+  }, "v25")), React.createElement("div", {
     className: "bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2.5"
   }, React.createElement("p", {
     className: "text-xs text-slate-500 leading-relaxed"
@@ -5658,9 +5658,6 @@ function Review({
     ...prev,
     [key]: !(key in prev ? prev[key] : expandAllBack)
   }));
-  useEffect(() => {
-    setOpenBackSections({});
-  }, [idx]);
   const isFreePractice = mode === 'free';
   const liveStage = useMemo(() => getStudyStage(allCards), [allCards]);
   const generateWeightedQueue = (cards, free = false) => {
@@ -5705,6 +5702,9 @@ function Review({
   };
   const [queue, setQueue] = useState(() => preserveOrder ? initialCards : generateWeightedQueue(initialCards, isFreePractice));
   const [idx, setIdx] = useState(() => Math.max(0, Math.min(Number(initialIdx) || 0, initialCards.length)));
+  useEffect(() => {
+    setOpenBackSections({});
+  }, [idx]);
   useEffect(() => {
     if (onSessionProgress) onSessionProgress(queue, idx);
   }, [queue, idx]);
