@@ -1623,9 +1623,7 @@ function CollapsibleSection({
     className: "flex items-center gap-2 min-w-0"
   }, React.createElement("span", {
     className: "text-[13.5px] font-extrabold tracking-wide"
-  }, title), badge && React.createElement("span", {
-    className: `text-[11px] font-bold px-2 py-0.5 rounded-full truncate ${tones.pill}`
-  }, badge)), React.createElement("svg", {
+  }, title)), React.createElement("svg", {
     width: "16",
     height: "16",
     viewBox: "0 0 24 24",
@@ -4595,7 +4593,7 @@ function LexiCardApp({
     className: "text-xl font-bold text-blue-900"
   }, "\u624B\u6A5F\u7AEF\u5B57\u5EAB\u7DAD\u8B77\u8207\u66F4\u65B0"), React.createElement("span", {
     className: "text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-100"
-  }, "v28")), React.createElement("div", {
+  }, "v29")), React.createElement("div", {
     className: "bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2.5"
   }, React.createElement("p", {
     className: "text-xs text-slate-500 leading-relaxed"
@@ -6605,90 +6603,7 @@ function Review({
       style: {
         WebkitTapHighlightColor: 'transparent'
       }
-    }, expandAllBack ? '全部收合' : '全部展開')), backSegments.context && React.createElement(CollapsibleSection, {
-      title: "\u6CD5\u5F8B\u8A9E\u5883",
-      badge: `${backSegments.context.split('；').map(s => s.trim()).filter(Boolean).length} 組搭配`,
-      tone: "blue",
-      open: isBackSecOpen('context'),
-      onToggle: () => toggleBackSec('context')
-    }, React.createElement("div", {
-      className: "space-y-2.5"
-    }, backSegments.context.split('；').map(s => s.trim()).filter(Boolean).map((seg, i) => React.createElement("div", {
-      key: i,
-      className: "text-[14.5px] text-slate-800 leading-[1.75] flex items-start gap-2 pl-1"
-    }, React.createElement("span", {
-      className: "text-blue-400 font-extrabold select-none mt-[1px]"
-    }, "\u203A"), React.createElement("span", null, React.createElement(InlineRich, {
-      text: seg
-    })))))), bk.examples?.length > 0 && React.createElement(CollapsibleSection, {
-      title: "\u96D9\u8A9E\u4F8B\u53E5",
-      badge: `${bk.examples.flatMap(s => s.lines).filter(l => l.trim() && !l.trim().startsWith('中譯')).length || 1} 句`,
-      tone: "indigo",
-      open: isBackSecOpen('examples'),
-      onToggle: () => toggleBackSec('examples')
-    }, React.createElement(BilingualExamples, {
-      items: bk.examples
-    })), ((bk.examPoint?.length || 0) > 0 || (bk.mnemonic?.length || 0) > 0) && React.createElement(CollapsibleSection, {
-      title: isMcq ? '白話解析 · 記憶技巧' : '考點 · 記憶技巧',
-      badge: isMcq ? '逐項拆解' : '考場重點',
-      tone: "amber",
-      open: 'exam' in openBackSections ? openBackSections.exam : isMcq || expandAllBack,
-      onToggle: () => setOpenBackSections(prev => ({
-        ...prev,
-        exam: !('exam' in prev ? prev.exam : isMcq || expandAllBack)
-      }))
-    }, bk.examPoint?.length > 0 && React.createElement("div", null, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-amber-700 mb-2"
-    }, isMcq ? '白話解析與逐項拆解' : '考點解析'), React.createElement(SmartParagraphs, {
-      lines: bk.examPoint.flatMap(s => s.lines)
-    })), bk.mnemonic?.length > 0 && React.createElement("div", {
-      className: bk.examPoint?.length > 0 ? 'pt-3.5 border-t border-slate-100' : ''
-    }, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-emerald-700 mb-2"
-    }, "\u8A18\u61B6\u6280\u5DE7"), React.createElement(SmartParagraphs, {
-      lines: bk.mnemonic.flatMap(s => s.lines),
-      className: "text-[14.5px] text-slate-700 leading-[1.82] tracking-[0.015em]"
-    }))), hasCompare && React.createElement(CollapsibleSection, {
-      title: "\u8A5E\u5F59\u8FA8\u6790",
-      badge: compareSummary,
-      tone: "blue",
-      open: isBackSecOpen('compare'),
-      onToggle: () => toggleBackSec('compare')
-    }, bk.synonyms?.length > 0 && React.createElement("div", null, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-blue-600 mb-1.5"
-    }, "\u8FD1\u7FA9\u8A5E"), React.createElement(VocabBulletList, {
-      items: bk.synonyms,
-      accent: "blue"
-    })), bk.antonyms?.length > 0 && React.createElement("div", {
-      className: bk.synonyms?.length > 0 ? 'pt-3 border-t border-slate-100' : ''
-    }, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-rose-600 mb-1.5"
-    }, "\u53CD\u7FA9\u8A5E"), React.createElement(VocabBulletList, {
-      items: bk.antonyms,
-      accent: "rose"
-    }))), hasNuanceOrForms && React.createElement(CollapsibleSection, {
-      title: "\u6CD5\u5F8B\u8A9E\u611F \xB7 \u8A5E\u5F62\u8B8A\u5316",
-      badge: card.forms ? '含詞形' : '語域分析',
-      tone: "indigo",
-      open: isBackSecOpen('nuance'),
-      onToggle: () => toggleBackSec('nuance')
-    }, bk.legalNuance?.length > 0 && React.createElement("div", null, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-indigo-600 mb-2"
-    }, "\u6CD5\u5F8B\u8A9E\u611F"), React.createElement(SmartParagraphs, {
-      lines: bk.legalNuance.flatMap(s => s.lines)
-    })), card.forms && React.createElement("div", {
-      className: bk.legalNuance?.length > 0 ? 'pt-3.5 border-t border-slate-100 space-y-2' : 'space-y-2'
-    }, React.createElement("div", {
-      className: "text-[12px] font-extrabold text-indigo-600 mb-1.5"
-    }, "\u8A5E\u5F62\u8B8A\u5316\u8207\u5176\u4ED6\u8A5E\u6027"), card.forms.split('\n').filter(Boolean).map((ln, i) => {
-      const parts = ln.split('：');
-      return React.createElement("p", {
-        key: i,
-        className: "m-0 text-[14.5px] text-slate-700 leading-[1.75]"
-      }, parts.length > 1 ? React.createElement(React.Fragment, null, React.createElement("span", {
-        className: "font-bold text-indigo-700"
-      }, parts[0], "\uFF1A"), React.createElement("span", null, parts.slice(1).join('：'))) : ln);
-    }))), hasEtyOrFamily && React.createElement(CollapsibleSection, {
+    }, expandAllBack ? '全部收合' : '全部展開')), hasEtyOrFamily && React.createElement(CollapsibleSection, {
       title: "\u5B57\u6E90 \xB7 \u5B57\u6839 \xB7 \u8A5E\u65CF",
       badge: etySummary,
       tone: "slate",
@@ -6765,6 +6680,89 @@ function Review({
     }, "\u5B8C\u6574\u8FA8\u7570\u8AAA\u660E"), React.createElement(VocabBulletList, {
       items: bk.confusables,
       accent: "amber"
+    }))), ((bk.examPoint?.length || 0) > 0 || (bk.mnemonic?.length || 0) > 0) && React.createElement(CollapsibleSection, {
+      title: isMcq ? '白話解析 · 記憶技巧' : '考點 · 記憶技巧',
+      badge: isMcq ? '逐項拆解' : '考場重點',
+      tone: "amber",
+      open: 'exam' in openBackSections ? openBackSections.exam : isMcq || expandAllBack,
+      onToggle: () => setOpenBackSections(prev => ({
+        ...prev,
+        exam: !('exam' in prev ? prev.exam : isMcq || expandAllBack)
+      }))
+    }, bk.examPoint?.length > 0 && React.createElement("div", null, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-amber-700 mb-2"
+    }, isMcq ? '白話解析與逐項拆解' : '考點解析'), React.createElement(SmartParagraphs, {
+      lines: bk.examPoint.flatMap(s => s.lines)
+    })), bk.mnemonic?.length > 0 && React.createElement("div", {
+      className: bk.examPoint?.length > 0 ? 'pt-3.5 border-t border-slate-100' : ''
+    }, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-emerald-700 mb-2"
+    }, "\u8A18\u61B6\u6280\u5DE7"), React.createElement(SmartParagraphs, {
+      lines: bk.mnemonic.flatMap(s => s.lines),
+      className: "text-[14.5px] text-slate-700 leading-[1.82] tracking-[0.015em]"
+    }))), backSegments.context && React.createElement(CollapsibleSection, {
+      title: "\u6CD5\u5F8B\u8A9E\u5883",
+      badge: `${backSegments.context.split('；').map(s => s.trim()).filter(Boolean).length} 組搭配`,
+      tone: "blue",
+      open: isBackSecOpen('context'),
+      onToggle: () => toggleBackSec('context')
+    }, React.createElement("div", {
+      className: "space-y-2.5"
+    }, backSegments.context.split('；').map(s => s.trim()).filter(Boolean).map((seg, i) => React.createElement("div", {
+      key: i,
+      className: "text-[14.5px] text-slate-800 leading-[1.75] flex items-start gap-2 pl-1"
+    }, React.createElement("span", {
+      className: "text-blue-400 font-extrabold select-none mt-[1px]"
+    }, "\u203A"), React.createElement("span", null, React.createElement(InlineRich, {
+      text: seg
+    })))))), bk.examples?.length > 0 && React.createElement(CollapsibleSection, {
+      title: "\u96D9\u8A9E\u4F8B\u53E5",
+      badge: `${bk.examples.flatMap(s => s.lines).filter(l => l.trim() && !l.trim().startsWith('中譯')).length || 1} 句`,
+      tone: "indigo",
+      open: isBackSecOpen('examples'),
+      onToggle: () => toggleBackSec('examples')
+    }, React.createElement(BilingualExamples, {
+      items: bk.examples
+    })), hasCompare && React.createElement(CollapsibleSection, {
+      title: "\u8A5E\u5F59\u8FA8\u6790",
+      badge: compareSummary,
+      tone: "blue",
+      open: isBackSecOpen('compare'),
+      onToggle: () => toggleBackSec('compare')
+    }, bk.synonyms?.length > 0 && React.createElement("div", null, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-blue-600 mb-1.5"
+    }, "\u8FD1\u7FA9\u8A5E"), React.createElement(VocabBulletList, {
+      items: bk.synonyms,
+      accent: "blue"
+    })), bk.antonyms?.length > 0 && React.createElement("div", {
+      className: bk.synonyms?.length > 0 ? 'pt-3 border-t border-slate-100' : ''
+    }, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-rose-600 mb-1.5"
+    }, "\u53CD\u7FA9\u8A5E"), React.createElement(VocabBulletList, {
+      items: bk.antonyms,
+      accent: "rose"
+    }))), hasNuanceOrForms && React.createElement(CollapsibleSection, {
+      title: "\u6CD5\u5F8B\u8A9E\u611F \xB7 \u8A5E\u5F62\u8B8A\u5316",
+      badge: card.forms ? '含詞形' : '語域分析',
+      tone: "indigo",
+      open: isBackSecOpen('nuance'),
+      onToggle: () => toggleBackSec('nuance')
+    }, bk.legalNuance?.length > 0 && React.createElement("div", null, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-indigo-600 mb-2"
+    }, "\u6CD5\u5F8B\u8A9E\u611F"), React.createElement(SmartParagraphs, {
+      lines: bk.legalNuance.flatMap(s => s.lines)
+    })), card.forms && React.createElement("div", {
+      className: bk.legalNuance?.length > 0 ? 'pt-3.5 border-t border-slate-100 space-y-2' : 'space-y-2'
+    }, React.createElement("div", {
+      className: "text-[12px] font-extrabold text-indigo-600 mb-1.5"
+    }, "\u8A5E\u5F62\u8B8A\u5316\u8207\u5176\u4ED6\u8A5E\u6027"), card.forms.split('\n').filter(Boolean).map((ln, i) => {
+      const parts = ln.split('：');
+      return React.createElement("p", {
+        key: i,
+        className: "m-0 text-[14.5px] text-slate-700 leading-[1.75]"
+      }, parts.length > 1 ? React.createElement(React.Fragment, null, React.createElement("span", {
+        className: "font-bold text-indigo-700"
+      }, parts[0], "\uFF1A"), React.createElement("span", null, parts.slice(1).join('：'))) : ln);
     })))), bk.other?.length > 0 && React.createElement("section", {
       className: "pt-4 border-t border-slate-100 space-y-3"
     }, bk.other.map((sec, idxSec) => React.createElement("div", {
